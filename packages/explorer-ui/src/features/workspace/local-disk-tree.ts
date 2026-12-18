@@ -6,22 +6,26 @@ export class LocalDiskTree {
   readonly root: HTMLDetailsElement;
   readonly rows: HTMLElement;
   readonly #label: HTMLElement;
+  #current: HTMLDetailsElement;
   #generation = 0;
 
   constructor(
     private readonly host: HTMLElement,
+    private readonly address: HTMLElement,
     private readonly openFile: (entry: DiskEntry) => void,
     private readonly showError: (message: string) => void,
   ) {
     const document = host.ownerDocument;
     this.root = document.createElement('details');
+    this.#current = this.root;
     const label = document.createElement('summary');
     this.#label = label;
     label.className = 'disk-tree-row disk-root-label';
-    label.append(this.icon(paneIcons.computer), document.createTextNode(parameterLanguage() === 'zh' ? '此电脑' : 'This PC'));
     this.rows = document.createElement('div');
     this.root.append(label, this.rows);
     host.append(this.root);
+    this.localize();
+    label.addEventListener('click', () => this.select(this.root));
     this.root.addEventListener('toggle', () => {
       if (this.root.open && !this.rows.childNodes.length) void this.refresh();
     });
@@ -41,17 +45,88 @@ export class LocalDiskTree {
     this.#label.focus();
   }
 
+  localize(): void {
+    const chinese = parameterLanguage() === 'zh';
+    this.#label.replaceChildren(this.icon(paneIcons.computer), chinese ? '此电脑' : 'This PC');
+    this.address.setAttribute('aria-label', chinese ? '当前目录' : 'Current folder');
+    this.renderAddress();
+  }
+
+  private select(folder: HTMLDetailsElement): void {
+    if (folder === this.#current) return;
+    this.#current = folder;
+    this.renderAddress();
+  }
+
+  private renderAddress(): void {
+    const trail: HTMLDetailsElement[] = [];
+    for (let folder: HTMLDetailsElement | null = this.#current; folder; folder = folder.parentElement?.closest('details') ?? null) {
+      trail.unshift(folder);
+      if (folder === this.root) break;
+    }
+    const document = this.host.ownerDocument;
+    const crumbs = document.createDocumentFragment();
+    for (const folder of trail) {
+      const label = folder.firstElementChild as HTMLElement;
+      if (folder !== this.root) {
+        const separator = document.createElement('span');
+        separator.className = 'disk-address-separator';
+        separator.setAttribute('aria-hidden', 'true');
+        separator.innerHTML = paneIcons.expand;
+        crumbs.append(separator);
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'disk-address-crumb';
+      button.title = label.title || label.textContent || '';
+      const text = document.createElement('span');
+      text.className = 'disk-entry-name';
+      text.textContent = label.textContent;
+      if (folder === this.root) button.append(this.icon(paneIcons.computer));
+      if (folder === this.#current) button.setAttribute('aria-current', 'location');
+      button.append(text);
+      button.addEventListener('click', event => {
+        for (const ancestor of trail) {
+          ancestor.open = true;
+          if (ancestor === folder) break;
+        }
+        this.select(folder);
+        label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (event.detail === 0) this.address.querySelector<HTMLButtonElement>('[aria-current]')?.focus();
+      });
+      crumbs.append(button);
+    }
+    this.address.title = trail.at(-1)?.firstElementChild?.getAttribute('title') ?? '';
+    this.address.replaceChildren(crumbs);
+    this.address.scrollLeft = this.address.scrollWidth;
+  }
+
   async refresh(): Promise<void> {
     if (!this.root.open) return;
     const generation = ++this.#generation;
-    this.rows.replaceChildren(this.message('正在读取盘符…', 'Loading drives…'));
+    const existing = new Map([...this.rows.querySelectorAll<HTMLDetailsElement>(':scope > details')].map(folder => [
+      folder.firstElementChild?.getAttribute('data-disk-entry'),
+      folder,
+    ]));
+    if (!existing.size) this.rows.replaceChildren(this.message('正在读取盘符…', 'Loading drives…'));
     try {
       const drives = await callLocalDisk('roots', {});
       if (generation !== this.#generation) return;
-      this.rows.replaceChildren(...drives.map(path => this.row({ name: path, path, directory: true })));
+      this.rows.replaceChildren(...drives.map(path => existing.get(path) ?? this.row({ name: path, path, directory: true })));
+      if (!this.root.contains(this.#current)) this.select(this.root);
       if (!drives.length) this.rows.append(this.message('没有可用的盘符', 'No drives are available'));
+      if (existing.size) {
+        for (const folder of this.rows.querySelectorAll<HTMLElement>('.disk-tree-children')) {
+          if (generation !== this.#generation) return;
+          if (!folder.closest('details:not([open])')) await this.refreshFolder(folder);
+        }
+      }
     } catch {
       if (generation !== this.#generation) return;
+      if (existing.size) {
+        this.showError(parameterLanguage() === 'zh' ? '无法刷新目录' : 'Could not refresh directories');
+        return;
+      }
       const retry = this.host.ownerDocument.createElement('button');
       retry.type = 'button';
       retry.className = 'disk-tree-row';
@@ -74,7 +149,11 @@ export class LocalDiskTree {
       button.dataset.diskEntry = entry.path;
       button.title = entry.path;
       button.append(this.icon(paneFileIcon(entry.name)), name);
-      button.addEventListener('click', () => this.openFile(entry));
+      button.addEventListener('click', () => {
+        const folder = button.closest('details');
+        if (folder) this.select(folder);
+        this.openFile(entry);
+      });
       return button;
     }
     const folder = document.createElement('details');
@@ -87,6 +166,7 @@ export class LocalDiskTree {
     children.className = 'disk-tree-children';
     children.dataset.diskFolder = entry.path;
     folder.append(label, children);
+    label.addEventListener('click', () => this.select(folder));
     folder.addEventListener('toggle', () => {
       if (folder.open && !children.childNodes.length) void this.loadFolder(entry.path, children, 0);
     });
@@ -125,6 +205,10 @@ export class LocalDiskTree {
     }
     if (!folder.isConnected) return;
     folder.replaceChildren(...entries.map(entry => existing.get(entry.path) ?? this.row(entry)));
+    if (!this.root.contains(this.#current)) {
+      const parent = folder.closest('details');
+      if (parent) this.select(parent);
+    }
     if (!entries.length) folder.append(this.message('空文件夹', 'Empty folder'));
     if (more) folder.append(this.loadMore(path, folder, entries.length));
   }

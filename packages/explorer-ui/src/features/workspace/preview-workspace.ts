@@ -12,6 +12,9 @@ import { runtimeEvent,runtimeTaskLabel } from "../../runtime-events";
 import { recordCaughtRuntimeError } from "../../runtime-operations";
 import { TabStore } from "../preview/tab-store";
 import { readLocalFile } from '../preview/local-file';
+import { callLocalDisk } from '../preview/local-disk';
+import { diskLineChanges } from '../preview/disk-line-changes';
+import { previewText } from '../preview/responses';
 export interface PreviewWorkspaceControllerPorts {
  readonly element:HTMLElement;
  readonly collapse:(collapsed?:boolean)=>void;
@@ -22,6 +25,11 @@ export interface PreviewWorkspaceControllerPorts {
   readonly mainPreviewSurface: HTMLElement | undefined;
   readonly editingPath: string | null;
   readonly leaveEditing: (prompt: string) => boolean;
+  readonly switchEditing: () => boolean;
+  readonly hasDraft: (path: string) => boolean;
+  readonly discardDraft: (path: string) => boolean;
+  readonly clearParkedDrafts: () => void;
+  readonly updateCleanEditor: (tab: PreviewTab) => void;
   readonly ensureMainPreview: () => MainPreviewPort | undefined;
   readonly renderVisible: () => void;
   readonly settings: ExplorerSettings;
@@ -43,24 +51,35 @@ export class PreviewWorkspaceController {
  const tab:PreviewTab={path:saved.path,name:saved.name,view:saved.view,...(saved.localFile ? {localFile:saved.localFile} : {}),instanceId:this.tabStore.nextInstanceId(),revision:1,timer:undefined,modifiedDuringSave:false,dirty:false};this.tabStore.append(tab);return tab;
  }
 
-  openLocalFile(source: LocalFileSource): void {
-    const existing = 'diskPath' in source ? this.previewTabs.find(tab => tab.localFile && 'diskPath' in tab.localFile && tab.localFile.diskPath === source.diskPath) : undefined;
-    if (existing?.path === this.activePreviewPath) return;
-    if (!this.host.leaveEditing('Open another file and discard your unsaved changes?') || !this.host.ensureMainPreview()) return;
-    if (existing) {
-      this.activePreviewPath = existing.path;
-      this.schedulePreview(existing, 0);
+  openLocalFile(source: LocalFileSource, line?: number): void {
+    const existing = 'diskPath' in source ? this.previewTabs.find(tab => tab.localFile && 'diskPath' in tab.localFile &&
+      tab.localFile.diskPath.replaceAll('/', '\\').toLowerCase() === source.diskPath.replaceAll('/', '\\').toLowerCase()) : undefined;
+    if (existing?.path === this.activePreviewPath) {
+      if (line !== undefined) {
+        existing.requestedLine = line;
+        this.revealRequestedLine(existing);
+      }
       return;
     }
-    if (this.previewTabs.length >= MAX_PREVIEW_TABS) {
-      const evicted = this.tabStore.evictFirst();
-      if (evicted) this.disposePreviewTab(evicted);
+    if (!this.host.ensureMainPreview() || !this.host.switchEditing()) return;
+    if (existing) {
+      this.activePreviewPath = existing.path;
+      if (line !== undefined) existing.requestedLine = line;
+      if (existing.view.kind === 'error' || existing.view.kind === 'loading') this.schedulePreview(existing, 0);
+      else {
+        this.host.startEditing?.(existing);
+        this.syncMainPreview();
+        this.revealRequestedLine(existing);
+      }
+      return;
     }
+    if (!this.reserveTab()) return;
     const instanceId = this.tabStore.nextInstanceId();
     const path = `local-file://${instanceId}/${source.name}`;
     const tab: PreviewTab = {
       instanceId, path, name: source.name, localFile: source, revision: 0, timer: undefined,
       dirty: false, modifiedDuringSave: false, view: { kind: 'loading', path, name: source.name },
+      ...(line === undefined ? {} : { requestedLine: line }),
     };
     this.tabStore.append(tab);
     this.activePreviewPath = path;
@@ -84,10 +103,7 @@ export class PreviewWorkspaceController {
 
     let tab=this.previewTabs.find((candidate) => candidate.path===tabPath);
     if(!tab) {
-      if(this.previewTabs.length>=MAX_PREVIEW_TABS) {
-        const evicted=this.tabStore.evictFirst();
-        if(evicted) this.disposePreviewTab(evicted);
-      }
+      if (!this.reserveTab()) return;
       tab={
         instanceId: this.tabStore.nextInstanceId(),
         path: tabPath,
@@ -182,11 +198,7 @@ openPreviewPath(relativePath: string, name: string): void {
             return;
         let tab = this.previewTabs.find((candidate) => candidate.path === relativePath);
         if (!tab) {
-            if (this.previewTabs.length >= MAX_PREVIEW_TABS) {
-                const evicted = this.tabStore.evictFirst();
-                if (evicted)
-                    this.disposePreviewTab(evicted);
-            }
+            if (!this.reserveTab()) return;
             tab = {
                 instanceId: this.tabStore.nextInstanceId(),
                 path: relativePath,
@@ -236,9 +248,11 @@ schedulePreview(tab: PreviewTab, delay = PREVIEW_SELECTION_DELAY_MS): void {
     }
     async loadLocalPreview(tab: PreviewTab, source: LocalFileSource, revision: number): Promise<void> {
         try {
-            const preview = await readLocalFile(source, this.host.enabledPreviewers);
+            const info = 'diskPath' in source ? await callLocalDisk('stat', { path: source.diskPath }) : undefined;
+            const preview = await readLocalFile(source, this.host.enabledPreviewers, info);
             if (!this.previewTabs.includes(tab) || tab.revision !== revision) return;
-            tab.view = this.previewView(tab, preview);
+            if (info) tab.diskStamp = info.stamp;
+            tab.view = this.localPreviewView(tab, preview);
         } catch (error) {
             if (!this.previewTabs.includes(tab) || tab.revision !== revision) return;
             const message = error instanceof Error ? error.message : 'This local file could not be read.';
@@ -246,6 +260,77 @@ schedulePreview(tab: PreviewTab, delay = PREVIEW_SELECTION_DELAY_MS): void {
         }
         this.syncMainPreview();
         if (this.activePreviewPath === tab.path && tab.localFile && 'diskPath' in tab.localFile) this.host.startEditing?.(tab);
+        this.revealRequestedLine(tab);
+    }
+
+    private revealRequestedLine(tab: PreviewTab): void {
+        if (tab.path !== this.activePreviewPath || tab.requestedLine === undefined || tab.view.kind === 'loading') return;
+        this.host.mainPreview?.revealLine?.(tab.requestedLine);
+        delete tab.requestedLine;
+    }
+
+    #diskCheckPending = false;
+
+    async checkDiskChanges(): Promise<void> {
+        if (this.#diskCheckPending || !window.__codeCodexLocalDiskV1 || !this.host.mainPreview?.isConnected) return;
+        this.#diskCheckPending = true;
+        try {
+            await Promise.all(this.previewTabs.map(tab => this.checkDiskTab(tab)));
+        } finally {
+            this.#diskCheckPending = false;
+        }
+    }
+
+    private async checkDiskTab(tab: PreviewTab): Promise<void> {
+        const source = tab.localFile;
+        const before = tab.view;
+        if (!source || !('diskPath' in source) || (before.kind !== 'text' && before.kind !== 'empty') ||
+            (before.kind === 'text' && before.truncated) || (this.host.editingPath === tab.path && this.host.editSaving)) return;
+        const revision = tab.revision;
+        try {
+            const info = await callLocalDisk('stat', { path: source.diskPath });
+            if (info.stamp === tab.diskStamp) return;
+            const current = await readLocalFile(source, this.host.enabledPreviewers, info);
+            if (!this.previewTabs.includes(tab) || tab.revision !== revision || tab.view !== before ||
+                (this.host.editingPath === tab.path && this.host.editSaving)) return;
+            tab.diskStamp = info.stamp;
+            if (current.kind === 'text' && current.version === before.version &&
+                current.text === previewText(before) && current.truncated === (before.kind === 'text' && before.truncated)) return;
+            tab.diskChangeBase ??= previewText(before);
+            if (this.host.hasDraft(tab.path)) {
+                tab.dirty = true;
+                if (this.host.editingPath === tab.path) {
+                    this.host.reportEditingConflict('This file changed on disk. Your draft has been kept.');
+                    this.syncMainPreview();
+                }
+                return;
+            }
+            tab.view = this.localPreviewView(tab, current);
+            this.host.updateCleanEditor(tab);
+            if (this.activePreviewPath === tab.path) this.syncMainPreview();
+        } catch {
+            // An atomic replacement may briefly make the file unavailable. Retry on the next check.
+        }
+    }
+
+    private localPreviewView(tab: PreviewTab, preview: NormalizedPreview): MainPreviewFileView {
+        const view = this.previewView(tab, preview);
+        if (tab.diskChangeBase === undefined || preview.kind !== 'text' || preview.truncated ||
+            (view.kind !== 'text' && view.kind !== 'empty')) return view;
+        return { ...view, diskChanges: diskLineChanges(tab.diskChangeBase, preview.text) };
+    }
+
+    private reserveTab(): boolean {
+        if (this.previewTabs.length < MAX_PREVIEW_TABS) return true;
+        const index = this.previewTabs.findIndex(tab => !this.host.hasDraft(tab.path));
+        const evicted = index < 0 ? undefined : this.tabStore.remove(index);
+        if (evicted) {
+            this.disposePreviewTab(evicted);
+            return true;
+        }
+        this.host.announce('Save or close a file before opening another tab.');
+        this.syncMainPreview();
+        return false;
     }
 previewView(tab: PreviewTab, preview: NormalizedPreview): MainPreviewFileView {
         if (preview.kind === "unsupported") {
@@ -333,6 +418,7 @@ closePreviewTab(path: string, announce = true): void {
             this.syncMainPreview();
             return;
         }
+        if (!this.host.discardDraft(path)) return;
         const closed = this.tabStore.remove(index);
         runtimeEvent("renderer", "file preview", "closed", { tab: runtimeTaskLabel(path), openTabCount: this.previewTabs.length });
         if (!closed)
@@ -343,11 +429,12 @@ closePreviewTab(path: string, announce = true): void {
             this.activePreviewPath = this.previewTabs[index]?.path ?? this.previewTabs[index - 1]?.path ?? null;
             activatedTab = this.previewTabs.find((candidate) => candidate.path === this.activePreviewPath);
         }
-        if (activatedTab && (activatedTab.dirty || activatedTab.view.kind === "error" || activatedTab.revision === 0)) {
+        if (activatedTab && !this.host.hasDraft(activatedTab.path) && (activatedTab.dirty || activatedTab.view.kind === "error" || activatedTab.revision === 0)) {
             this.schedulePreview(activatedTab, 0);
         }
         else {
             this.syncMainPreview();
+            if (activatedTab?.localFile && 'diskPath' in activatedTab.localFile) this.host.startEditing?.(activatedTab);
         }
         if (!this.previewTabs.length)
             this.host.detachMainPreview(false);
@@ -371,6 +458,7 @@ purgePreviewTabs(renderRows = true, preserveLocal = false): void {
         }
         this.previewSessionRevision += 1;
         this.host.clearEditing(false);
+        this.host.clearParkedDrafts();
         for (const tab of this.previewTabs)
             this.disposePreviewTab(tab);
         this.tabStore.clear();

@@ -321,6 +321,28 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     }
   }
 
+  revealLine(requested: number): void {
+    const path = this._state.activePath;
+    queueMicrotask(() => {
+      if (!this._connected || this._state.activePath !== path) return;
+      const editor = this._panelMount.querySelector<HTMLTextAreaElement>('.code-editor');
+      const source = editor ?? this._panelMount.querySelector<HTMLElement>('.literal-text');
+      const scroller = editor ?? this._panelMount.querySelector<HTMLElement>('.preview-content');
+      if (!source || !scroller) return;
+      const lines = (editor?.value ?? source.textContent ?? '').split(/\r\n|\r|\n/);
+      const line = Math.min(requested - 1, lines.length - 1);
+      const height = Number.parseFloat(getComputedStyle(source).lineHeight);
+      if (!Number.isFinite(height) || line < 0) return;
+      if (editor) {
+        let offset = 0;
+        for (let index = 0; index < line; index++) offset += lines[index]!.length + 1;
+        editor.setSelectionRange(offset, offset);
+      }
+      scroller.scrollTop = Math.max(0, (line - 2) * height);
+      if (editor) this._syncEditorScroll(editor);
+    });
+  }
+
   _render(): void {
     const focus = this._captureFocus();
     this.toggleAttribute("data-file-active", this._state.activePath !== null);
@@ -533,6 +555,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       mirror.className = "code-editor-highlight";
       mirror.setAttribute("aria-hidden", "true");
       const code = this._highlightedCode(view.path, editor.draft);
+      this._paintDiskChanges(code, view, editor.draft);
       mirror.append(code);
 
       const textarea = this.ownerDocument.createElement("textarea");
@@ -557,6 +580,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
         }
         acceptedDraft = textarea.value;
         this._replaceHighlightedSource(code, view.path, textarea.value);
+        this._paintDiskChanges(code, view, textarea.value);
         this._replaceLineNumbers(lineNumbers, stack, textarea.value);
         if (this._panelMount.contains(textarea)) this._codeMinimap?.setSource(textarea.value, this._highlightedSource(view.path, textarea.value));
         this._syncEditorScroll(textarea);
@@ -566,6 +590,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       textarea.addEventListener("compositionstart", () => stack.classList.add("composing"));
       textarea.addEventListener("compositionend", () => {
         this._replaceHighlightedSource(code, view.path, textarea.value);
+        this._paintDiskChanges(code, view, textarea.value);
         if (this._panelMount.contains(textarea)) this._codeMinimap?.setSource(textarea.value, this._highlightedSource(view.path, textarea.value));
         stack.classList.remove("composing");
         this._syncEditorScroll(textarea);
@@ -604,6 +629,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
           pre.className = "literal-text";
           pre.setAttribute("aria-label", `${view.name} contents`);
           const code = this._highlightedCode(view.path, view.text);
+          this._paintDiskChanges(code, view, view.text);
           pre.append(code);
           reader.append(lineNumbers, pre);
           content.append(reader);
@@ -1532,6 +1558,25 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       }
     }
     code.replaceChildren(fragment);
+  }
+
+  _paintDiskChanges(code: HTMLElement, view: MainPreviewTextView | MainPreviewEmptyView, source: string): void {
+    const current = view.kind === 'text' ? view.text : '';
+    const changes = source === current || source === current.replace(/\r\n?/g, '\n') ? view.diskChanges : undefined;
+    code.classList.toggle('has-disk-changes', Boolean(changes?.length));
+    if (!changes?.length) return;
+    const marks = this.ownerDocument.createDocumentFragment();
+    for (const change of changes) {
+      const mark = this.ownerDocument.createElement('span');
+      mark.className = 'disk-change-mark';
+      mark.dataset.change = change.kind;
+      mark.dataset.line = String(change.line);
+      mark.style.setProperty('--change-offset', String(change.line - 1));
+      mark.style.setProperty('--change-lines', String(change.count));
+      mark.setAttribute('aria-hidden', 'true');
+      marks.append(mark);
+    }
+    code.append(marks);
   }
 
   _lineNumberGutter(surface: HTMLElement, source: string, extraClass = ""): HTMLElement {

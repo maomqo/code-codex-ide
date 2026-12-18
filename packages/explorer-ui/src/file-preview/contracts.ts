@@ -4,6 +4,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs
 import type { Root } from "react-dom/client";
 import type { AnimationMixer, LoadingManager, WebGLRenderer, Object3D } from "three";
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { DiskLineChange } from '../features/preview/disk-line-changes';
 export interface ModelPreviewSourceInspection {
   readonly externalResourceUris: readonly string[];
   readonly embeddedBufferUris: readonly string[];
@@ -264,6 +265,7 @@ export interface MainPreviewTextView extends MainPreviewFileBase {
   readonly editable?: boolean;
   readonly version?: string;
   readonly lineEnding?: MainPreviewLineEnding;
+  readonly diskChanges?: readonly DiskLineChange[];
 }
 
 export interface MainPreviewGitDiffView extends MainPreviewFileBase {
@@ -280,6 +282,7 @@ export interface MainPreviewEmptyView extends MainPreviewFileBase {
   readonly editable?: boolean;
   readonly version?: string;
   readonly lineEnding?: MainPreviewLineEnding;
+  readonly diskChanges?: readonly DiskLineChange[];
 }
 
 export interface MainPreviewMediaView extends MainPreviewFileBase {

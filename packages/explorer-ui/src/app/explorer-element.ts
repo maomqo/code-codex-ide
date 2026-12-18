@@ -46,6 +46,7 @@ import { PreviewRequestsController } from "../features/workspace/preview-request
 import { PreviewWorkspaceController } from "../features/workspace/preview-workspace";
 import { pickLocalFile } from '../features/preview/local-file';
 import { LocalDiskTree } from '../features/workspace/local-disk-tree';
+import { conversationFileLink } from '../features/preview/conversation-file-link';
 import { attachPaneDivider, paneDividerStyles } from '../components/pane-divider';
 import { DEFAULT_FILE_PREVIEWER_IDS } from '../core/configuration/explorer';
 import { attachVerticalScrollbar, thinScrollbarStyles, watchScrollActivity } from '../components/scroll-activity';
@@ -128,6 +129,11 @@ export class CodeCodexElement extends HTMLElement {
         get mainPreviewSurface(){return owner.#mainPreviewSurface;},
         get editingPath(){return owner.#previeweditingSettings.drafts.path;},
         get leaveEditing(){return owner.#previeweditingSettings.leaveEditing.bind(owner.#previeweditingSettings);},
+        switchEditing:()=>owner.#previeweditingSettings.switchEditing(),
+        hasDraft:path=>owner.#previeweditingSettings.hasDraft(path),
+        discardDraft:path=>owner.#previeweditingSettings.discardDraft(path),
+        clearParkedDrafts:()=>owner.#previeweditingSettings.clearParkedDrafts(),
+        updateCleanEditor:tab=>owner.#previeweditingSettings.updateCleanEditor(tab),
         get ensureMainPreview(){return owner.#ensureMainPreview.bind(owner);},
         get renderVisible(){return owner.#treeinteractionSettings.renderVisible.bind(owner.#treeinteractionSettings);},
         get settings(){return owner.#settings;},
@@ -414,6 +420,7 @@ export class CodeCodexElement extends HTMLElement {
     set #activePreviewPath(path: string | null) { this.#previewWorkspace.tabStore.activate(path); }
     #mainPreview: CodeCodexMainPreviewElement | undefined;
     #mainPreviewSurface: HTMLElement | undefined;
+    #diskWatch: ReturnType<typeof setInterval> | undefined;
     #queuedThreadSwitch: {
         threadId: string | null;
         force: boolean;
@@ -634,6 +641,7 @@ export class CodeCodexElement extends HTMLElement {
             <button class="icon-button disable" type="button" title="Hide until a conversation is selected" aria-label="Hide Code-Codex until a conversation is selected">${paneIcons.close}</button>
           </div>
         </header>
+        <nav class="disk-address"></nav>
         <div class="disk-tree"></div>
         <div hidden inert>
           <div class="file-search-toolbar" hidden>
@@ -735,7 +743,7 @@ export class CodeCodexElement extends HTMLElement {
         this.#editModeButton = this.#required<HTMLButtonElement>(".edit-mode-toggle");
         this.#openLocalFileButton = this.#required<HTMLButtonElement>('.open-local-file');
         this.#localFileInput = this.#required<HTMLInputElement>('.local-file-picker');
-        this.#diskTree = new LocalDiskTree(this.#required<HTMLElement>('.disk-tree'), entry => {
+        this.#diskTree = new LocalDiskTree(this.#required<HTMLElement>('.disk-tree'), this.#required<HTMLElement>('.disk-address'), entry => {
             this.#previewWorkspace.openLocalFile({ name: entry.name, diskPath: entry.path });
         }, message => this.#showActionNotice(message, 'error'));
         watchScrollActivity(this.#shadow, '.disk-tree');
@@ -932,6 +940,13 @@ export class CodeCodexElement extends HTMLElement {
         this.#connected = true;
         this.#diskScrollbar = attachVerticalScrollbar(this.#required<HTMLElement>('.disk-tree'), 'explorer');
         this.ownerDocument.addEventListener('keydown', this.#onOpenLocalFileKey, true);
+        this.ownerDocument.addEventListener('click', this.#onConversationFileLink, true);
+        this.ownerDocument.addEventListener('dblclick', this.#onConversationFileLink, true);
+        this.ownerDocument.addEventListener('keydown', this.#onConversationFileLink, true);
+        this.ownerDocument.addEventListener('keyup', this.#onConversationFileLink, true);
+        this.#diskWatch = setInterval(() => {
+            if (this.#homeViewActive && !this.#dismissed && !this.ownerDocument.hidden) void this.#previewWorkspace.checkDiskChanges();
+        }, 1250);
         this.#syncLocalFileLabel();
         const fromVersion = incomingUpdateVersion(__CODE_CODEX_VERSION__);
         this.#marketFirstLook.initialize(releaseNotes.version === __CODE_CODEX_VERSION__ && fromVersion === releaseNotes.previousVersion
@@ -1235,6 +1250,12 @@ export class CodeCodexElement extends HTMLElement {
         this.#diskScrollbar?.dispose();
         this.#diskScrollbar = undefined;
         this.ownerDocument.removeEventListener('keydown', this.#onOpenLocalFileKey, true);
+        this.ownerDocument.removeEventListener('click', this.#onConversationFileLink, true);
+        this.ownerDocument.removeEventListener('dblclick', this.#onConversationFileLink, true);
+        this.ownerDocument.removeEventListener('keydown', this.#onConversationFileLink, true);
+        this.ownerDocument.removeEventListener('keyup', this.#onConversationFileLink, true);
+        clearInterval(this.#diskWatch);
+        this.#diskWatch = undefined;
         this.#whiteCat.dispose();
         if (this.#customBackgroundClick)
             this.#shadow.removeEventListener('click', this.#customBackgroundClick, true);
@@ -3030,7 +3051,7 @@ export class CodeCodexElement extends HTMLElement {
     #onMainPreviewActivate = (event: CustomEvent<unknown>): void => {
         const detail = asRecord(event.detail);
         if (detail?.kind === "conversation") {
-            if (!this.#previeweditingSettings.leaveEditing("Return to the conversation and discard your unsaved changes?")) {
+            if (!this.#previeweditingSettings.switchEditing()) {
                 event.preventDefault();
                 this.#previewWorkspace.syncMainPreview();
                 return;
@@ -3050,13 +3071,13 @@ export class CodeCodexElement extends HTMLElement {
             return;
         if (this.#previeweditingSettings.drafts.path !== null &&
             this.#previeweditingSettings.drafts.path !== tab.path &&
-            !this.#previeweditingSettings.leaveEditing("Switch files and discard your unsaved changes?")) {
+            !this.#previeweditingSettings.switchEditing()) {
             event.preventDefault();
             this.#previewWorkspace.syncMainPreview();
             return;
         }
         this.#activePreviewPath = tab.path;
-        if (tab.dirty || tab.view.kind === "error")
+        if ((!this.#previeweditingSettings.hasDraft(tab.path) && tab.dirty) || tab.view.kind === "error")
             this.#previewWorkspace.schedulePreview(tab);
         else
             this.#previewWorkspace.syncMainPreview();
@@ -3090,6 +3111,7 @@ export class CodeCodexElement extends HTMLElement {
         this.#openLocalFileButton.title = `${label} (Ctrl+O)`;
         this.#openLocalFileButton.setAttribute('aria-label', label);
         this.#projectName.textContent = parameterLanguage() === 'zh' ? '资源管理器' : 'File Explorer';
+        this.#diskTree.localize();
     }
 
     #onOpenLocalFileKey = (event: KeyboardEvent): void => {
@@ -3099,6 +3121,23 @@ export class CodeCodexElement extends HTMLElement {
         event.preventDefault();
         event.stopPropagation();
         void this.#openLocalFile();
+    };
+
+    #onConversationFileLink = (event: MouseEvent | KeyboardEvent): void => {
+        const surface = this.#mainPreviewSurface;
+        if (!event.isTrusted || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            !this.#homeViewActive || this.#dismissed || !surface?.isConnected || !window.__codeCodexLocalDiskV1 ||
+            !(event.target instanceof Element)) return;
+        const keyboard = event instanceof KeyboardEvent;
+        if (keyboard ? !['Enter', ' '].includes(event.key) || event.isComposing :
+            event.button !== 0 || (event.detail > 0 && this.ownerDocument.getSelection()?.isCollapsed === false)) return;
+        const link = conversationFileLink(event.target, surface, this.#workspaceSession.context?.rootPath);
+        if (!link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === 'dblclick' || (keyboard && (event.repeat ||
+            event.type !== (event.key === 'Enter' ? 'keydown' : 'keyup')))) return;
+        this.#previewWorkspace.openLocalFile({ diskPath: link.path, name: link.path.split('\\').at(-1)! }, link.line);
     };
 
     async #openLocalFile(): Promise<void> {

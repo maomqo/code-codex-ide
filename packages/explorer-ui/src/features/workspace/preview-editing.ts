@@ -47,6 +47,7 @@ export interface PreviewEditingControllerPorts {
 export class PreviewEditingController {
   reportConflict(message:string):void { this.drafts.error=message; }
   readonly drafts = new DraftStore();
+  readonly #parked = new Map<string, { text: string; error: string | undefined }>();
   #autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly host: PreviewEditingControllerPorts) { }
   toggleEditing(): void {
@@ -73,14 +74,54 @@ export class PreviewEditingController {
   }
   startEditing(tab: PreviewTab): void {
     if (this.drafts.path || !isEditablePreview(tab.view)) return;
+    const parked = this.#parked.get(tab.path);
+    this.#parked.delete(tab.path);
     this.drafts.path=tab.path;
-    this.drafts.text=normalizeTextareaText(previewText(tab.view));
-    this.drafts.error=undefined;
+    this.drafts.text=parked?.text ?? normalizeTextareaText(previewText(tab.view));
+    this.drafts.error=parked && tab.dirty ? 'This file changed on disk. Your draft has been kept.' : parked?.error;
     this.drafts.saving=false;
     this.drafts.revision+=1;
     this.drafts.session+=1;
     this.host.syncMainPreview();
     this.host.announce(`Editing ${tab.name}`);
+    if (parked) this.updateDraft(parked.text);
+  }
+
+  switchEditing(): boolean {
+    const path = this.drafts.path;
+    const tab = this.host.previewTabs.find(item => item.path === path);
+    if (!path || !tab?.localFile || this.drafts.saving) {
+      return this.leaveEditing('Switch files and discard your unsaved changes?');
+    }
+    if (this.isEditDirty()) this.#parked.set(path, { text: this.drafts.text, error: this.drafts.error });
+    this.clearEditing(false);
+    return true;
+  }
+
+  hasDraft(path: string): boolean {
+    return this.#parked.has(path) || (this.drafts.path === path && this.isEditDirty());
+  }
+
+  discardDraft(path: string): boolean {
+    if (!this.#parked.has(path)) return true;
+    if (!this.confirmDiscardEditing('Close this file and discard your unsaved changes?')) return false;
+    this.#parked.delete(path);
+    return true;
+  }
+
+  clearParkedDrafts(): void {
+    this.#parked.clear();
+  }
+
+  updateCleanEditor(tab: PreviewTab): void {
+    if (this.drafts.path !== tab.path) return;
+    if (!isEditablePreview(tab.view)) {
+      this.clearEditing(false);
+      return;
+    }
+    this.drafts.text = normalizeTextareaText(previewText(tab.view));
+    this.drafts.error = undefined;
+    this.drafts.revision++;
   }
   updateDraft(text: string): void {
     this.drafts.text = text;
@@ -368,6 +409,7 @@ canApplyEditSave(tab: PreviewTab, bridge: WorkspaceBridge, context: ExplorerCont
             this.host.mainPreview === mainPreview;
     }
 finishSuccessfulSave(tab: PreviewTab, preview: NormalizedTextPreview, operation: number, exitAfterSave: boolean): void {
+        delete tab.diskChangeBase;
         tab.view = this.host.previewView(tab, preview);
         tab.dirty = false;
         tab.modifiedDuringSave = false;

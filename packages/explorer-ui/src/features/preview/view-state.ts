@@ -85,6 +85,7 @@ export function cloneView(view: MainPreviewFileView): MainPreviewFileView {
         ...(view.editable === undefined ? {} : { editable: view.editable }),
         ...(view.version === undefined ? {} : { version: view.version }),
         ...(view.lineEnding === undefined ? {} : { lineEnding: view.lineEnding }),
+        ...(view.diskChanges?.length ? { diskChanges: view.diskChanges } : {}),
       };
     case "git-diff":
       return {
@@ -105,6 +106,7 @@ export function cloneView(view: MainPreviewFileView): MainPreviewFileView {
         ...(view.editable === undefined ? {} : { editable: view.editable }),
         ...(view.version === undefined ? {} : { version: view.version }),
         ...(view.lineEnding === undefined ? {} : { lineEnding: view.lineEnding }),
+        ...(view.diskChanges?.length ? { diskChanges: view.diskChanges } : {}),
       };
     case "image":
     case "video":

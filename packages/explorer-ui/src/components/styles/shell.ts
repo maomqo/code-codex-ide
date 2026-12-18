@@ -4,7 +4,7 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
   .frame {
     position: relative;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -12,7 +12,7 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
     border-radius: var(--code-codex-pane-radius, 10px);
   }
   .frame[data-git-history-open="true"] {
-    grid-template-rows: auto minmax(0, 1fr) var(--cle-git-history-height, 33.333%);
+    grid-template-rows: auto auto minmax(0, 1fr) var(--cle-git-history-height, 33.333%);
   }
   .frame[data-git-history-resizing="true"] { cursor: ns-resize; user-select: none; }
 
@@ -51,7 +51,42 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
     border-bottom: 0;
   }
   .masthead { grid-row: 1; }
-  .disk-tree { grid-row: 2; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 7px; }
+  .disk-address {
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 28px;
+    margin: 0 8px 3px;
+    padding: 2px 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    background: color-mix(in srgb, var(--cle-ink) 4%, transparent);
+    border-radius: 7px;
+  }
+  .disk-address-crumb {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 4px;
+    max-width: 80%;
+    height: 24px;
+    padding: 0 4px;
+    color: var(--cle-muted);
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .disk-address-crumb[aria-current="location"] { color: var(--cle-ink); }
+  .disk-address-crumb:hover { color: var(--cle-ink); background: var(--cle-hover); }
+  .disk-address-crumb:focus-visible { outline: 2px solid var(--cle-focus); outline-offset: -2px; }
+  .disk-address-separator { display: inline-flex; flex: 0 0 9px; color: var(--cle-muted); pointer-events: none; }
+  .disk-address-separator svg { width: 9px; height: 9px; }
+  .disk-tree { grid-row: 3; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 7px; }
   .pane-divider.resize-handle { inset-inline-end: calc(-1 * var(--code-codex-pane-gap, 8px)); }
   .disk-tree > details[open] { padding-bottom: 3px; }
   .disk-tree-row { width: 100%; display: flex; align-items: center; min-height: 27px; gap: 6px; padding: 3px 5px; text-align: start; color: var(--cle-ink); background: transparent; border: 0; border-radius: 5px; cursor: pointer; }

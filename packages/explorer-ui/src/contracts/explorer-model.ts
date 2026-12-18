@@ -139,6 +139,9 @@ export interface PreviewTab {
   timer: ReturnType<typeof setTimeout>|undefined;
   modifiedDuringSave: boolean;
   dirty: boolean;
+  diskStamp?: string;
+  diskChangeBase?: string;
+  requestedLine?: number;
   view: MainPreviewFileView;
 }
 

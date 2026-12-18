@@ -7,7 +7,7 @@ export const style6 = String.raw`  .git-history-extension .preview-extension-ico
   .git-history-panel {
     position: relative;
     z-index: 2;
-    grid-row: 3;
+    grid-row: 4;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     min-width: 0;

@@ -1107,6 +1107,31 @@ export const mainPreviewStyles = String.raw`
 
   .code-editor-highlight::-webkit-scrollbar { display: none; }
 
+  .syntax-code.has-disk-changes {
+    position: relative;
+    display: block;
+    min-height: 1lh;
+    isolation: isolate;
+  }
+  .disk-change-mark {
+    position: absolute;
+    z-index: -1;
+    inset-inline: -6px 0;
+    top: calc(var(--change-offset) * 1lh);
+    height: calc(var(--change-lines) * 1lh);
+    pointer-events: none;
+    border-inline-start: 2px solid var(--change-color);
+    background: color-mix(in srgb, var(--change-color) 13%, transparent);
+  }
+  .disk-change-mark[data-change="added"] { --change-color: #35a96b; }
+  .disk-change-mark[data-change="modified"] { --change-color: #4889d9; }
+  .disk-change-mark[data-change="deleted"] {
+    --change-color: #d5656b;
+    height: 2px;
+    border: 0;
+    background: var(--change-color);
+  }
+
   .literal-text .syntax-code::after,
   .code-editor-highlight .syntax-code::after {
     content: "\200b";

@@ -84,10 +84,14 @@ export async function saveLocalCopy(document: Document, name: string, content: U
   return handle.name;
 }
 
-export async function readLocalFile(source: LocalFileSource, enabled: ReadonlySet<string>): Promise<NormalizedPreview> {
+export async function readLocalFile(
+  source: LocalFileSource,
+  enabled: ReadonlySet<string>,
+  diskInfo?: { size: number; stamp: string },
+): Promise<NormalizedPreview> {
   if ('diskPath' in source) {
     const path = source.diskPath;
-    const info = await callLocalDisk('stat', { path });
+    const info = diskInfo ?? await callLocalDisk('stat', { path });
     return readLocalContents(source.name, '', info.size, true, enabled, length => readDiskBytes(path, length, info.stamp));
   }
   const file = 'handle' in source ? await source.handle.getFile() : source.file;

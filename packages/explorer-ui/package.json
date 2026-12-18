@@ -339,7 +339,7 @@
     "react-dom": "19.2.8",
     "three": "0.185.1",
     "three-ocean-r128": "npm:three@0.128.0",
-    "turndown": "^7.2.4",
+    "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2"
   }
 }

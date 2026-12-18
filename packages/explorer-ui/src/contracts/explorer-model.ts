@@ -121,10 +121,20 @@ export interface GitDiffResult {
 
 
 
+export type LocalFileHandle = FileSystemFileHandle & {
+  requestPermission?(options: { mode: 'readwrite' }): Promise<PermissionState>;
+};
+
+export type LocalFileSource =
+  | { readonly name: string; readonly handle: LocalFileHandle }
+  | { readonly name: string; readonly file: File }
+  | { readonly name: string; readonly diskPath: string };
+
 export interface PreviewTab {
   readonly instanceId: number;
   readonly path: string;
   readonly name: string;
+  readonly localFile?: LocalFileSource;
   revision: number;
   timer: ReturnType<typeof setTimeout>|undefined;
   modifiedDuringSave: boolean;
@@ -197,6 +207,7 @@ export interface DetachedEditDraft {
   readonly threadId: string;
   readonly path: string;
   readonly name: string;
+  readonly localFile?: LocalFileSource;
   readonly draft: string;
   readonly view: MainPreviewFileView;
   readonly bootstrap: Readonly<BootstrapConfig>|undefined;

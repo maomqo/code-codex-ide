@@ -401,6 +401,10 @@ export const MEDIA_PREVIEW_ROUTES: Readonly<Record<string,MediaPreviewRoute>>=Ob
 });
 
 
+export const DEFAULT_FILE_PREVIEWER_IDS = [...new Set(
+  Object.values(MEDIA_PREVIEW_ROUTES).map(route => route.previewerId),
+)];
+
 export const DETACHED_EDIT_TTL_MS=10_000;
 
 

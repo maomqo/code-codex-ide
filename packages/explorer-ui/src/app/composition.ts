@@ -11,6 +11,8 @@ import {MULTI_ACCOUNT_AVAILABLE} from '../core/configuration/optional-features';
 import {discoverSharedDispatcher} from '../../../../resources/account-host-capabilities.js';
 import {runtimeEvent} from '../runtime-events';
 
+declare const __CODE_CODEX_BUILD_ID__: string;
+
 const activationKey = 'code-codex:committed-activation-epoch:v1';
 const accountHandoffKey = Symbol.for('code-codex:account-handoff-observation:v1');
 function newerActivationCommitted(epoch: number | undefined): boolean {
@@ -30,9 +32,10 @@ export function startApplication(): void {
   // Stop a released supervisor before it cancels the current startup or probes.
   const { binding, activationEpoch } = getBootstrapConfig();
   if(documentBindingRetired(binding)||newerActivationCommitted(activationEpoch))return;
-  const key=Symbol.for('code-codex:application-startup:v1'),globals=window as unknown as Record<symbol,{version:string;binding?:string|undefined;cancel():void}>;
+  const key=Symbol.for('code-codex:application-startup:v1'),globals=window as unknown as Record<symbol,{version:string;build?:string;binding?:string|undefined;cancel():void}>;
   const prior=globals[key],version=__CODE_CODEX_VERSION__;
-  if(prior?.version===version&&prior.binding===getBootstrapConfig().binding)return;
+  const build=typeof __CODE_CODEX_BUILD_ID__ === 'string' ? __CODE_CODEX_BUILD_ID__ : '';
+  if(prior?.version===version&&prior.build===build&&prior.binding===binding)return;
   if(prior){const a=prior.version.split('.').map(Number),b=version.split('.').map(Number);let comparison=0;for(let i=0;i<3;i++){if(a[i]!==b[i]){comparison=a[i]!>b[i]!?1:-1;break;}}if(comparison>0)return;prior.cancel();}
   let cancelled=false,timer:ReturnType<typeof setTimeout>|undefined,finishAccounts:(()=>Promise<void>)|undefined;
   const previousAccount = Reflect.get(window,Symbol.for('code-codex:accounts-capability:v1'))?.request?.runtimeVersion;
@@ -43,7 +46,7 @@ export function startApplication(): void {
     Reflect.set(window,accountHandoffKey,{binding,from:previousAccount,to:version,state,code});
     if(state==='waiting'||state==='retrying-error')window.dispatchEvent(new Event('code-codex:account-handoff-observed'));
   };
-  globals[key]={version,binding:getBootstrapConfig().binding,cancel(){cancelled=true;clearTimeout(timer);}};
+  globals[key]={version,build,binding,cancel(){cancelled=true;clearTimeout(timer);}};
   const attempt=async(count:number):Promise<void>=>{
     if(cancelled||documentBindingRetired(binding)||newerActivationCommitted(activationEpoch))return;
     try{

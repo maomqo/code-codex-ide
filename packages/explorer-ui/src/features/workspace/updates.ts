@@ -3,6 +3,7 @@ import { WorkspaceBridge,ExplorerBridgeError } from "../../bridge";
 import { type ExplorerViewState } from "../../contracts/bridge";
 import { type UpdateCheckPresentation,type UpdateCheckResult } from "../../contracts/explorer-model";
 import { asRecord, errorCode } from "../../core/bridge/response-validation";
+import { localIdeRelease } from "../../core/configuration/local-ide-release";
 import { runtimeEvent } from "../../runtime-events";
 import { recordCaughtRuntimeError,runtimeErrorDetails } from "../../runtime-operations";
 import { VersionFeedback } from "../../version-feedback";
@@ -105,6 +106,7 @@ async checkStartupVersion(): Promise<void> {
     }
   }
   async checkForUpdates(automatic=false, entry: UpdateEntry = "menu"): Promise<void> {
+    if (localIdeRelease) return;
     if(this.updateInstallPending) return;
     const versionVisible=this.host.state==="ready"||this.host.state==="empty"||this.host.state==="no-project";
     if(!automatic&&!versionVisible) return;

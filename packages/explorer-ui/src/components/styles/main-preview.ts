@@ -5,6 +5,23 @@ import { NATIVE_PREVIEW_TAB_HEIGHT } from '../../host/native-preview-titlebar';
 
 export const mainPreviewStyles = String.raw`
   :host([data-home-suspended]) { display: none !important; }
+  :host([data-editor-column]) {
+    position: relative;
+    inset: auto;
+    flex: 0 0 clamp(25%, var(--code-codex-editor-width, 52%), 72%);
+    align-self: stretch;
+    box-sizing: border-box;
+    border-radius: var(--code-codex-pane-radius, 10px);
+    contain: layout style;
+    background: var(--code-codex-pane-surface, var(--cle-main-bg));
+    pointer-events: auto;
+  }
+  :host([data-editor-column]) .editor-divider { inset-inline-end: calc(-1 * var(--code-codex-pane-gap, 8px)); }
+  :host(:not([data-editor-column])) .editor-divider { display: none; }
+  :host([data-editor-column]) .surface {
+    border-radius: inherit;
+    overflow: hidden;
+  }
   :host {
     --cle-main-bg: #ffffff;
     --cle-main-bar: #f7f7f5;
@@ -186,6 +203,8 @@ export const mainPreviewStyles = String.raw`
     width: calc(100% - 124px);
     background: var(--cle-main-bg);
   }
+  :host([data-editor-column]) .surface { grid-template-rows: var(--code-codex-topbar-height, 46px) minmax(0, 1fr); }
+  :host([data-editor-column]) .tab-strip { width: 100%; height: var(--code-codex-topbar-height, 46px); border-bottom: 0; }
 
   :host([data-native-header-separated]) .surface {
     padding-top: var(--cle-native-preview-inset, 0px);
@@ -375,6 +394,21 @@ export const mainPreviewStyles = String.raw`
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+
+  :is(.preview-save-button, .preview-edit-toggle) {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    border: 1px solid var(--cle-main-line);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--cle-main-text);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  :is(.preview-save-button, .preview-edit-toggle):hover:not(:disabled) { background: var(--cle-main-hover); }
+  :is(.preview-save-button, .preview-edit-toggle):focus-visible { outline: 2px solid var(--cle-main-focus); }
+  :is(.preview-save-button, .preview-edit-toggle):disabled { opacity: .5; cursor: default; }
 
   .preview-content {
     min-width: 0;

@@ -1,6 +1,6 @@
 export const style2 = String.raw`  .tree-shell {
     position: relative;
-    grid-row: 3;
+    grid-row: 4;
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;

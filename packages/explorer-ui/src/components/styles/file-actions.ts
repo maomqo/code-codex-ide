@@ -201,7 +201,7 @@ export const style3 = String.raw`  .context-menu {
   }
 
   .state {
-    grid-row: 3;
+    grid-row: 4;
     display: grid;
     align-content: start;
     gap: 8px;

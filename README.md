@@ -2,6 +2,12 @@
 
 简体中文 | [English](README.en.md)
 
+## Code-Codex IDE 改版
+
+这个版本基于 Code-Codex，增加了独立的本机资源管理器、文件编辑栏和 Windows 启动集成。在 **Codex IDE** 或接入后的 **Codex++** 快捷方式启动时，IDE 会随 Codex 一起加载。
+
+[下载此改版的 Windows 安装包](https://github.com/maomqo/code-codex-ide/releases/latest) · [安装、卸载与构建说明](docs/local-ide-release.md) · [上游 Code-Codex](https://github.com/Rice-dog/code-codex)
+
 <p align="center">
   <img src="crates/launcher/resources/code-codex.ico" alt="Code-Codex 图标" width="96">
 </p>

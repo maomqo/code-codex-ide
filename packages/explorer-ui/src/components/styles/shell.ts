@@ -4,18 +4,16 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
   .frame {
     position: relative;
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: var(--cle-paper);
-    border: 1px solid var(--cle-rule);
-    border-radius: 12px;
+    background: var(--code-codex-pane-surface, var(--cle-paper));
+    border-radius: var(--code-codex-pane-radius, 10px);
   }
   .frame[data-git-history-open="true"] {
-    grid-template-rows: auto auto minmax(0, 1fr) var(--cle-git-history-height, 33.333%) auto;
+    grid-template-rows: auto minmax(0, 1fr) var(--cle-git-history-height, 33.333%);
   }
-  .frame[data-git-history-open="true"] .statusbar { grid-row: 5; }
   .frame[data-git-history-resizing="true"] { cursor: ns-resize; user-select: none; }
 
   .activity-bus {
@@ -44,88 +42,48 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
     z-index: 2;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "eyebrow actions"
-      "project project"
-      "root root";
-    grid-template-rows: 26px 20px 16px;
-    column-gap: 8px;
-    min-height: 75px;
-    padding: 8px 8px 5px 12px;
-    background: var(--cle-paper-raised);
-    border-bottom: 1px solid var(--cle-rule);
-  }
-  .masthead[data-root-visible="false"] {
-    grid-template-areas:
-      "eyebrow actions"
-      "project project";
-    grid-template-rows: 26px 20px;
-    min-height: 59px;
+    grid-template-areas: "project actions";
+    align-items: center;
+    column-gap: 4px;
+    height: var(--code-codex-topbar-height, 44px);
+    padding: 4px 6px 4px 10px;
+    background: var(--code-codex-pane-surface, var(--cle-paper));
+    border-bottom: 0;
   }
   .masthead { grid-row: 1; }
+  .disk-tree { grid-row: 2; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 7px; }
+  .pane-divider.resize-handle { inset-inline-end: calc(-1 * var(--code-codex-pane-gap, 8px)); }
+  .disk-tree > details[open] { padding-bottom: 3px; }
+  .disk-tree-row { width: 100%; display: flex; align-items: center; min-height: 27px; gap: 6px; padding: 3px 5px; text-align: start; color: var(--cle-ink); background: transparent; border: 0; border-radius: 5px; cursor: pointer; }
+  .disk-tree-row:hover { background: var(--cle-hover); }
+  .disk-tree-row:focus-visible { outline: 2px solid var(--cle-focus); outline-offset: -2px; }
+  .disk-tree summary::-webkit-details-marker { display: none; }
+  .disk-tree summary::before { content: ''; width: 5px; height: 5px; flex: 0 0 5px; margin-inline: 1px 3px; border-block-start: 1px solid var(--cle-muted); border-inline-end: 1px solid var(--cle-muted); transform: rotate(45deg); }
+  .disk-tree details[open] > summary::before { transform: rotate(135deg); }
+  .disk-root-label { font-weight: 600; }
+  .disk-file { padding-inline-start: 19px; }
+  .disk-entry-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .disk-tree-children { padding-inline-start: 11px; }
+  .disk-tree-icon { display: inline-flex; width: 15px; height: 15px; flex: 0 0 15px; color: var(--cle-muted); }
+  .disk-tree-icon svg { width: 100%; height: 100%; }
+  .disk-tree-message { padding: 4px 8px 4px 18px; color: var(--cle-muted); }
   .masthead[data-drop-target="true"] {
     box-shadow: inset 0 0 0 2px var(--cle-focus);
   }
 
-  .identity { display: contents; }
-  .eyebrow {
-    grid-area: eyebrow;
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--cle-muted);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 26px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .edit-mode-toggle { flex: none; }
-  .edit-mode-toggle {
-    display: inline;
-    margin: 0;
-    padding: 0;
-    color: inherit;
-    background: transparent;
-    border: 0;
-    border-radius: 3px;
-    cursor: pointer;
-    font: inherit;
-    line-height: inherit;
-    text-decoration: underline;
-    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
-    text-underline-offset: 2px;
-  }
-  .edit-mode-toggle:hover:not(:disabled) { color: var(--cle-ink); }
-  .edit-mode-toggle[aria-pressed="true"] { color: var(--cle-signal); }
-  .edit-mode-toggle:focus-visible { outline: 2px solid var(--cle-focus); outline-offset: 1px; }
-  .edit-mode-toggle:disabled { cursor: default; opacity: .58; text-decoration: none; }
   .project-name {
     grid-area: project;
     min-width: 0;
     overflow: hidden;
     margin: 0;
     color: var(--cle-ink);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
     line-height: 20px;
     letter-spacing: 0;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .root-label {
-    grid-area: root;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--cle-muted);
-    font-size: 12px;
-    line-height: 16px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .root-label[hidden] { display: none; }
-
   .masthead-actions {
     grid-area: actions;
     display: flex;
@@ -136,7 +94,7 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
   .icon-button {
     display: grid;
     place-items: center;
-    width: 26px;
+    width: 24px;
     height: 26px;
     padding: 0;
     color: var(--cle-muted);
@@ -147,6 +105,7 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
   }
   .icon-button:hover { color: var(--cle-ink); background: var(--cle-hover); }
   .icon-button:focus-visible { outline: 2px solid var(--cle-focus); outline-offset: -2px; }
+  .masthead .icon-button svg { stroke-width: 1.2; }
   .icon-button svg,
   .file-search-icon svg,
   .node-icon svg,
@@ -163,7 +122,7 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
   }
 
   .file-search-toolbar {
-    grid-row: 2;
+    grid-row: 3;
     padding: 8px 10px 4px;
     background: var(--cle-paper);
   }

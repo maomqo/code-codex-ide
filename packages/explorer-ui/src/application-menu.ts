@@ -6,6 +6,7 @@ import type { LoginStartupActions } from './contracts/login-startup';
 import { LoginStartupController } from './features/startup/login-startup';
 import { APPLICATION_MENU_ITEMS } from './contracts/application-menu-items';
 import { quickTourSideSpace } from './quick-tour';
+import { localIdeRelease } from './core/configuration/local-ide-release';
 
 interface CompatibilityPreference { enabled: boolean; skipPrompt: boolean }
 
@@ -370,6 +371,9 @@ function createMenu(mount: MenuMount, actions: ApplicationMenuActions): MenuStat
   feedbackItem.tabIndex = -1;
   feedbackItem.setAttribute('role', 'menuitem');
   popup.append(treeItem, marketItem, quickTourItem, releaseNotesItem, feedbackItem, runtimeItem, installationItem, compatibility.item, language.item, separator, updateItem, repositoryItem, uninstallSeparator, loginStartupItem, restartItem, uninstallItem);
+  if (localIdeRelease) {
+    for (const entry of [updateItem, uninstallSeparator, loginStartupItem, restartItem, uninstallItem]) entry.remove();
+  }
 
   // Keep this sibling separate from Codex's React-owned Radix menubar. It
   // shares the visual row without joining Radix's private keyboard collection.
@@ -502,7 +506,7 @@ function createMenu(mount: MenuMount, actions: ApplicationMenuActions): MenuStat
     if (popup.inert) close();
     const statusEpoch=++hostStatusEpoch;
     dismissNativeMenu();
-    void loginStartup.refresh();
+    if (!localIdeRelease) void loginStartup.refresh();
     hostStatus = undefined;
     hostUpdatesItem.title = '';
     delete hostUpdatesItem.dataset.reportStatus;
@@ -611,7 +615,7 @@ function createMenu(mount: MenuMount, actions: ApplicationMenuActions): MenuStat
       if (button) openNative(button);
     } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       event.preventDefault();
-      const navigable = items.filter(item => !(item instanceof HTMLButtonElement) || !item.disabled);
+      const navigable = items.filter(item => item.isConnected && (!(item instanceof HTMLButtonElement) || !item.disabled));
       const index = navigable.indexOf(document.activeElement as HTMLElement);
       const next = event.key === "Home" ? 0 : event.key === "End" ? navigable.length - 1 :
         (index + (event.key === "ArrowDown" ? 1 : -1) + navigable.length) % navigable.length;

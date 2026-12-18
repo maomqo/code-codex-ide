@@ -51,7 +51,7 @@ export const style0 = String.raw`
     font-size: 13px;
     line-height: 1.4;
     box-sizing: border-box;
-    contain: layout style paint;
+    contain: layout style;
     container-type: inline-size;
     isolation: isolate;
     animation: cle-panel-in 160ms ease-out both;
@@ -73,9 +73,9 @@ export const style0 = String.raw`
   }
 
   :host([data-collapsed="true"]) {
-    --cle-width: 40px !important;
-    min-width: 40px;
-    width: 40px;
+    --cle-width: 14px !important;
+    min-width: 14px;
+    width: 14px;
   }
 
   :host-context(.dark),

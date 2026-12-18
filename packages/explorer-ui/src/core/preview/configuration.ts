@@ -5,9 +5,10 @@ import type { OfficeDocumentKind } from "../../file-preview/contracts";
 
 
 declare const __CODE_CODEX_VERSION__: string;
+declare const __CODE_CODEX_BUILD_ID__: string;
 
 
-export const MAIN_PREVIEW_TAG = `code-codex-main-preview-v${__CODE_CODEX_VERSION__.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
+export const MAIN_PREVIEW_TAG = `code-codex-main-preview-v${__CODE_CODEX_VERSION__.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}${typeof __CODE_CODEX_BUILD_ID__ === 'string' ? `-b${__CODE_CODEX_BUILD_ID__}` : ''}`;
 
 
 export const MAIN_PREVIEW_ACTIVATE_EVENT = "cle-main-preview-activate";

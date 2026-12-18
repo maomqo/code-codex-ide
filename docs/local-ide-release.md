@@ -1,0 +1,28 @@
+# Code-Codex IDE for Windows
+
+这是基于 [Code-Codex](https://github.com/Rice-dog/code-codex) 的桌面 IDE 改版。资源管理器可浏览本机盘符，文件预览和 AI 会话各自保留当前状态。代码和 Markdown 可以在窗口内编辑，支持保存与另存为。Office 文档可通过 Preview Market 的 Office Preview 扩展查看。
+
+## 安装与启动
+
+1. 安装 Windows x64 版 Codex Desktop。
+2. 解压发布版 ZIP，运行 **Install-CodeCodex-IDE.cmd**。安装在当前用户目录，无需管理员权限。
+3. 从桌面或开始菜单的 **Codex IDE** 打开 Codex，IDE 随窗口加载。
+4. 如果安装了 Codex++，安装程序会接入桌面和开始菜单里直接指向 Codex++ 的现有快捷方式。继续从原来的 **Codex++** 快捷方式打开即可。
+
+已经打开 Codex 时，若该窗口由带本机调试端口的启动器打开，IDE 可直接接入。通过微软商店或原生固定图标直接启动的窗口可能没有该端口，届时请关闭窗口，再从 **Codex IDE** 或接入后的 **Codex++** 快捷方式启动。要从任务栏进入，可以固定新的启动快捷方式。
+
+安装包内置 Node.js。Codex++ 版本需要提供仅本机可用的渲染器调试端口，已部署的 Codex++ 1.2.44 使用此方式。
+
+原版 Code-Codex 和 Code-Codex IDE 的程序目录与插件缓存各自独立。两者使用同一个官方 Codex 桌面窗口，切换版本时先关闭当前窗口，再从对应的快捷方式启动。
+
+## 更新和卸载
+
+更新时解压新版 ZIP，重新运行安装脚本。若当前窗口已经挂载旧版本，下次关闭后再启动会使用新的版本。
+
+运行安装包或安装目录（%LOCALAPPDATA%\Programs\Code-Codex-IDE）中的 **Uninstall-CodeCodex-IDE.cmd**，恢复原 Codex++ 快捷方式。若 Codex 正在使用程序文件，关闭 Codex 后再运行一次即可移除程序文件。
+
+## 从源码打包
+
+在 Windows x64 上，用 PowerShell 运行 **.\scripts\package-local-ide.ps1**。构建机需要 Node.js 22 或更新版本。.NET Framework 编译器用于生成 Windows 启动器和右键菜单程序。脚本使用已校验的上游 Code-Codex 启动器和官方 Node.js 运行时，产物位于 **artifacts/**。
+
+发布到 GitHub Release 时上传 ZIP 和同名 SHA-256 文件。此发行包基于上游 Code-Codex 0.7.26，包含四栏 IDE、本地盘符、文件预览编辑和 Windows 启动集成。上游许可证和第三方声明随包附带。

@@ -8,12 +8,15 @@ import { usesClippedMainLayout } from "../adapters/codex-layout-version";
 import { getBootstrapConfig } from "../bridge";
 import { CODE_MINIMAP_PREFERENCE,CodeMinimap,codeMinimapStyles } from "../code-minimap";
 import { mainPreviewStyles } from "../components/styles/main-preview";
+import { attachPaneDivider, paneDividerStyles } from '../components/pane-divider';
+import { thinScrollbarStyles, watchScrollActivity } from '../components/scroll-activity';
 import { nativeAppShellHeader } from "../host/native-preview-titlebar";
 import { CONVERSATION_ICON,CSV_PREVIEWER_ID,DIAGRAM_PREVIEWER_ID,MAIN_PREVIEW_ACTIVATE_EVENT,MAIN_PREVIEW_CLOSE_EVENT,MAIN_PREVIEW_DRAFT_EVENT,MAIN_PREVIEW_RELOAD_EVENT,MAIN_PREVIEW_SAVE_EVENT,MAIN_PREVIEW_TAG,MARKDOWN_PREVIEWER_ID } from "../core/preview/configuration";
 import { cloneView,firstVisibleLineOffset,formatBytes,isCsvPreviewPath,isDiagramPreviewPath,isMarkdownPreviewPath,isMediaPreviewView,normalizeState,officeDocumentKind,previewerIdForMediaKind,previewMethod,previewPackageId,restoreAttribute,selectionOffsetWithin,sourceLineCount,textPositionAtOffset,unsupportedCopy } from "../features/preview/view-state";
 import type { DiagramPreviewJob,DocxBlockSplitResult,DocxPaginationClock,FocusSnapshot,MainPreviewActivateDetail,MainPreviewActivateEvent,MainPreviewCloseDetail,MainPreviewCloseEvent,MainPreviewDraftDetail,MainPreviewDraftEvent,MainPreviewEditorState,MainPreviewEmptyView,MainPreviewFileView,MainPreviewGitDiffView,MainPreviewMediaView,MainPreviewModelView,MainPreviewPathDetail,MainPreviewReloadEvent,MainPreviewSaveEvent,MainPreviewState,MainPreviewTextView,ModelMemoryCacheScope,ModelPreviewJob,ModelPreviewSourceInspection,NotebookCellModel,NotebookMimeBundle,NotebookModel,NotebookOutputModel,NotebookPreviewJob,NotebookRenderBudget,OfficeDomBudget,OfficePreviewJob,ParsedXlsxWorksheet,PdfPreviewJob,SuppressedAttributes,XlsxSharedStrings,XlsxStyleTable,XlsxWorksheetMeta } from "../file-preview/contracts";
-import { localizeOwnedUi } from "../i18n";
-import { getFileIcon,icons } from "../icons";
+import { localizeOwnedUi, parameterLanguage } from "../i18n";
+import { getFileIcon, icons } from "../icons";
+import { paneFileIcon, paneIcons } from "../pane-icons";
 import { ensurePluginPackage,isPluginPackageLoaded } from "../plugin-runtime";
 import { runtimeEvent } from "../runtime-events";
 import { SURFACE_OPACITY_PREVIEW_CSS } from "../surface-opacity";
@@ -108,6 +111,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   _conversationTitle = "Conversation";
 
   readonly _clippedLayout: boolean;
+  readonly _syncEditorDivider: () => void;
 
   constructor() {
     super();
@@ -117,13 +121,29 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     this._clippedLayout = usesClippedMainLayout(bootstrap.codexVersion ?? bootstrap.version);
     this._shadow = this.attachShadow({ mode: "open" });
     this._shadow.innerHTML = `
-      <style>${mainPreviewStyles}${SURFACE_OPACITY_PREVIEW_CSS}${codeMinimapStyles}</style>
+      <style>${mainPreviewStyles}${SURFACE_OPACITY_PREVIEW_CSS}${codeMinimapStyles}${paneDividerStyles}${thinScrollbarStyles('.preview-content:not(.code-source-scroller)')}</style>
       <div class="surface">
         <div class="tab-strip" role="tablist" aria-label="Conversation and file previews"></div>
         <div class="panel-mount"></div>
       </div>
+      <div class="pane-divider editor-divider" role="separator" aria-orientation="vertical" tabindex="0"></div>
     `;
     this._tabList = this._required<HTMLElement>(".tab-strip");
+    watchScrollActivity(this._shadow, '.preview-content:not(.code-source-scroller)');
+    const divider = this._required<HTMLElement>('.editor-divider');
+    divider.setAttribute('aria-label', parameterLanguage() === 'zh' ? '调整编辑器和会话宽度' : 'Resize editor and conversation');
+    this._syncEditorDivider = attachPaneDivider(divider, () => {
+      const available = this.parentElement?.clientWidth ?? 0;
+      return {
+        current: this.getBoundingClientRect().width,
+        minimum: Math.round(available * .25),
+        maximum: Math.round(available * .72),
+        initial: Math.round(available * .52),
+      };
+    }, width => {
+      const available = this.parentElement?.clientWidth ?? 0;
+      if (available > 0) this.style.setProperty('--code-codex-editor-width', `${width / available * 100}%`);
+    });
     this._panelMount = this._required<HTMLElement>(".panel-mount");
     this._tabList.addEventListener("click", (event) => this._onTabListClick(event));
     this._tabList.addEventListener("keydown", (event) => this._onTabListKeyDown(event));
@@ -141,6 +161,8 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     if (this._clippedLayout) this.dataset.clippedLayout = "true";
     this._render();
     this._syncSuppression();
+    this._syncEditorDivider();
+    this._announceColumnLayout();
     this.dispatchEvent(new CustomEvent('code-codex:owned-root-connected',{bubbles:true,composed:true}));
     queueMicrotask(() => {
       if (this._connected) this._scrollSelectedTabIntoView();
@@ -173,6 +195,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     this._nativeTitleObserver = null;
     this._nativeTitleObserverRoot = null;
     this._syncNativeViewportBounds(this, null, null);
+    this._announceColumnLayout();
   }
 
   setSuspended(suspended: boolean): void {
@@ -180,6 +203,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     this._codeMinimap?.setSuspended(suspended);
     this.toggleAttribute("data-home-suspended", suspended);
     this._syncSuppression();
+    this._announceColumnLayout();
   }
 
   reparent(parent: Element): void {
@@ -187,11 +211,17 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     this._restoreSuppressedChildren();
     this._reparenting = true;
     try {
-      parent.append(this);
+      if (this.hasAttribute('data-editor-column')) parent.prepend(this);
+      else parent.append(this);
     } finally {
       this._reparenting = false;
     }
     this._syncSuppression();
+    this._announceColumnLayout();
+  }
+
+  _announceColumnLayout(): void {
+    if (this.hasAttribute('data-editor-column')) this.ownerDocument.dispatchEvent(new Event('code-codex:editor-layout'));
   }
 
   get state(): MainPreviewState {
@@ -317,7 +347,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     conversationTab.title = this._conversationTitle;
     conversationTab.append(this._staticIcon(CONVERSATION_ICON, "tab-icon"), this._textSpan(this._conversationTitle, "tab-label"));
     conversationSlot.append(conversationTab);
-    fragment.append(conversationSlot);
+    if (!this.hasAttribute('data-editor-column')) fragment.append(conversationSlot);
 
     for (const view of this._state.tabs) {
       const slot = this.ownerDocument.createElement("div");
@@ -335,7 +365,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       tab.tabIndex = this._rovingPath === view.path ? 0 : -1;
       tab.dataset.tabKind = "file";
       tab.dataset.path = view.path;
-      tab.append(this._staticIcon(getFileIcon(view.name).markup, "tab-icon"), this._textSpan(view.name, "tab-label"));
+      tab.append(this._staticIcon(paneFileIcon(view.name), "tab-icon"), this._textSpan(view.name, "tab-label"));
 
       const close = this.ownerDocument.createElement("button");
       close.type = "button";
@@ -343,7 +373,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       close.title = `Close ${view.name}`;
       close.setAttribute("aria-label", `Close ${view.name}`);
       close.dataset.closePath = view.path;
-      close.innerHTML = icons.close;
+      close.innerHTML = paneIcons.close;
       slot.append(tab, close);
       fragment.append(slot);
     }
@@ -380,8 +410,8 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
 
     const metaBar = this.ownerDocument.createElement("header");
     metaBar.className = "preview-meta-bar";
-    metaBar.append(this._staticIcon(getFileIcon(view.name).markup, "panel-icon"));
-    const displayPath = view.kind === "git-diff" ? view.sourcePath : view.path;
+    metaBar.append(this._staticIcon(paneFileIcon(view.name), "panel-icon"));
+    const displayPath = view.kind === "git-diff" ? view.sourcePath : view.path.startsWith('local-file://') ? view.name : view.path;
     const location = this._textSpan(displayPath, "preview-location");
     location.title = displayPath;
     const editor = this._state.editor?.path === view.path ? this._state.editor : undefined;
@@ -405,6 +435,33 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       !editor;
     const metadata = `${markdownEditing ? "Rendered Markdown edit · " : markdownPreview ? "Markdown preview · " : csvPreview ? "CSV preview · " : diagramPreview ? "Diagram preview · " : ""}${this._metadataFor(view)}`;
     metaBar.append(location, this._textSpan(metadata, "preview-metadata"));
+    if ((view.kind === 'text' || view.kind === 'empty') && view.editable) {
+      const button = this.ownerDocument.createElement('button');
+      const chinese = parameterLanguage() === 'zh';
+      button.type = 'button';
+      button.className = 'preview-edit-toggle';
+      button.textContent = editor ? (chinese ? '退出编辑' : 'Exit editing') : (chinese ? '编辑' : 'Edit');
+      button.disabled = editor?.saving === true;
+      button.addEventListener('click', () => this.dispatchEvent(new Event('cle-main-preview-toggle-edit')));
+      metaBar.append(button);
+    }
+    if (editor) {
+      const chinese = parameterLanguage() === 'zh';
+      for (const [label, shortcut, copy] of [
+        [chinese ? '保存' : 'Save', 'Control+S', false],
+        [chinese ? '另存为' : 'Save As', 'Control+Shift+S', true],
+      ] as const) {
+        const button = this.ownerDocument.createElement('button');
+        button.type = 'button';
+        button.className = 'preview-save-button';
+        button.textContent = label;
+        button.title = `${label} (${shortcut.replace('Control', 'Ctrl')})`;
+        button.setAttribute('aria-keyshortcuts', shortcut);
+        button.disabled = editor.saving;
+        button.addEventListener('click', () => this._dispatchPathEvent(MAIN_PREVIEW_SAVE_EVENT, { path: view.path, copy }));
+        metaBar.append(button);
+      }
+    }
 
     const content = this.ownerDocument.createElement("div");
     content.className = "preview-content";
@@ -426,7 +483,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       toggle.title = "Toggle code minimap";
       toggle.setAttribute("aria-label", "Toggle code minimap");
       toggle.setAttribute("aria-pressed", String(this._minimapEnabled));
-      toggle.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 3h7M2 6h5M2 9h7M2 12h5M12 2v12M14 3v3m0 2v4"/></svg>';
+      toggle.innerHTML = paneIcons.minimap;
       toggle.addEventListener("click", () => {
         this._minimapEnabled = !this._minimapEnabled;
         runtimeEvent("code-minimap", "preference", this._minimapEnabled ? "enabled" : "disabled");
@@ -1567,10 +1624,14 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     ) {
       event.preventDefault();
       event.stopPropagation();
-      this._dispatchPathEvent<MainPreviewPathDetail>(MAIN_PREVIEW_SAVE_EVENT, { path: this._state.editor.path });
+      this._dispatchPathEvent(MAIN_PREVIEW_SAVE_EVENT, { path: this._state.editor.path, copy: event.shiftKey });
       return;
     }
     if (event.key !== "Escape" || this._state.activePath === null) return;
+    if (this.hasAttribute('data-editor-column')) {
+      this.parentElement?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     this._rovingPath = null;
@@ -1822,6 +1883,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   }
 
   _syncSuppression(): void {
+    if (this.hasAttribute('data-editor-column')) return;
     const parent = this._connected && !this._suspended && this._state.tabs.length > 0 && this.parentElement?.matches(MAIN_SURFACE_SELECTOR)
       ? this.parentElement
       : null;

@@ -7,7 +7,7 @@ export const style6 = String.raw`  .git-history-extension .preview-extension-ico
   .git-history-panel {
     position: relative;
     z-index: 2;
-    grid-row: 4;
+    grid-row: 3;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     min-width: 0;
@@ -1524,38 +1524,28 @@ export const style6 = String.raw`  .git-history-extension .preview-extension-ico
     .status-code[data-update-state="updateAvailable"]::after { color: Highlight; opacity: 1; }
   }
 
-  .resize-handle {
-    position: absolute;
-    inset: 0 -4px 0 auto;
-    z-index: 8;
-    width: 8px;
-    cursor: ew-resize;
-    touch-action: none;
-  }
-  .resize-handle::after { content: ""; position: absolute; inset: 0 3px; background: transparent; }
-  .resize-handle:hover::after,
-  .resize-handle[data-resizing="true"]::after { background: var(--cle-resize-handle); }
-
   .collapsed-tab {
     display: none;
     width: 100%;
-    height: 100%;
+    height: 28px;
     padding: 0;
     color: var(--cle-ink);
-    background: var(--cle-paper-raised);
-    border: 1px solid var(--cle-rule);
-    border-radius: 0 7px 7px 0;
+    background: var(--code-codex-pane-surface, var(--cle-paper));
+    border: 0;
+    border-radius: 5px;
     cursor: pointer;
+    position: absolute;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
   }
   .collapsed-tab:hover { background: var(--cle-hover); }
   .collapsed-tab svg {
-    width: 16px;
-    height: 16px;
+    width: 12px;
+    height: 12px;
     fill: none;
     stroke: currentColor;
     stroke-linecap: round;
     stroke-linejoin: round;
-    transform: rotate(180deg);
   }
   :host([data-collapsed="true"]) .frame,
   :host([data-collapsed="true"]) .resize-handle { display: none; }

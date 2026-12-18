@@ -2,7 +2,7 @@ import { BACKGROUND_HANDOFF_ATTRIBUTE, BACKGROUND_HANDOFF_COLOR } from './compon
 import {recordCaughtRuntimeError} from './runtime-operations';
 import {installOfficialUpdateHandoff} from './official-update-handoff';
 import {nativeSettingsBackgroundCss} from './native-background-surfaces';
-import {NATIVE_DOT_BACKGROUND_CSS, NATIVE_WORKSPACE_BACKGROUND_CSS} from './native-workspace-background';
+import {NATIVE_DOT_BACKGROUND_CSS, NATIVE_WORKSPACE_BACKGROUND_CSS, NATIVE_WORKSPACE_BACKING_SELECTOR} from './native-workspace-background';
 import {NativePaintTargets} from './native-paint-targets';
 import {NATIVE_COMPOSER_BACKDROP_CSS} from './native-composer-backdrop';
 import {NATIVE_SIDE_PANEL_OPACITY_CSS} from './native-side-panel-opacity';
@@ -21,6 +21,7 @@ import { requestApplicationMenu } from './host/bridge/application-menu';
 import { flushRuntimeEvents, openRuntimeInformation, observeCodexRuntime } from "./runtime-information";
 import { runtimeEvent } from "./runtime-events";
 import { CodeCodexElement } from "./app/explorer-element";
+import { attachVerticalScrollbar, thinScrollbarStyles, watchScrollActivity } from './components/scroll-activity';
 import { GLOW_HORIZON_BACKGROUND_ATTRIBUTE, GLOW_HORIZON_BACKGROUND_COLOR_PROPERTY, PARTICLE_BACKGROUND_ATTRIBUTE, PARTICLE_BACKGROUND_COLOR_PROPERTY, TRANSPARENT_BACKGROUND_ATTRIBUTE, TRANSPARENT_BACKGROUND_COLOR_PROPERTY } from "./core/configuration/explorer";
 import {
   codex26715Adapter,
@@ -76,6 +77,9 @@ html:is([data-code-codex-particle-image-background], [data-code-codex-glow-horiz
 `;
 const CURRENT_LAYOUT_EXPLORER_SELECTOR = `${OWNED_EXPLORER_SELECTOR}[data-placement="inline"][data-mount-strategy="known:workspace-row"]`;
 const CURRENT_LAYOUT_HEADER_LEFT_PROPERTY = "--code-codex-current-layout-header-left";
+const IDE_SHELL = `html:has(${CURRENT_LAYOUT_EXPLORER_SELECTOR}:not([data-home-view-hidden]))`;
+const IDE_WORKSPACE_ROW = `[data-app-shell-workspace-row]:has(> ${CURRENT_LAYOUT_EXPLORER_SELECTOR}:not([data-home-view-hidden]))`;
+const NATIVE_SCROLLERS = `${IDE_SHELL} :is(aside.app-shell-left-panel, ${MAIN_SURFACE_SELECTOR}) :is(.thread-scroll-container, .sidebar-navigation, [class*="overflow-auto"], [class*="overflow-y-auto"])`;
 const SHELL_LAYOUT_CSS = `
 ${NATIVE_COMPOSER_BACKDROP_CSS}
 ${NATIVE_SIDE_PANEL_OPACITY_CSS}
@@ -90,13 +94,85 @@ ${CURRENT_LAYOUT_EXPLORER_SELECTOR} + * ${MAIN_SURFACE_SELECTOR} ${SPLIT_MAIN_VI
 /* The new page shell keeps the conversation title in a fixed body header,
  * outside the flex row that our file tree widens. Shift that header by the
  * measured panel width; the legacy title lives inside main and is untouched. */
-html:has(${CURRENT_LAYOUT_EXPLORER_SELECTOR}:not([data-home-view-hidden])) ${NATIVE_FIXED_TITLEBAR_SELECTOR}:not([data-app-shell-active-page="false"] *) {
+${IDE_SHELL} {
+  --code-codex-pane-gap: 8px;
+  --code-codex-pane-radius: 10px;
+  --code-codex-topbar-height: 46px;
+  --code-codex-workspace-bg: #f6f9fc;
+  --code-codex-pane-surface: var(--color-surface, #fff);
+  --code-codex-grab-idle: color-mix(in srgb, CanvasText 17%, transparent);
+  --code-codex-grab-active: color-mix(in srgb, CanvasText 47%, transparent);
+  --code-codex-scroll-thumb: color-mix(in srgb, CanvasText 31%, transparent);
+}
+${IDE_SHELL}:is([data-theme="dark"], .dark, .electron-dark) {
+  --code-codex-workspace-bg: #181b1f;
+}
+${IDE_SHELL} ${IDE_WORKSPACE_ROW} {
+  background-color: var(--code-codex-workspace-bg);
+}
+${IDE_SHELL} ${IDE_WORKSPACE_ROW} > ${NATIVE_WORKSPACE_BACKING_SELECTOR} {
+  display: none;
+}
+${IDE_SHELL} aside.app-shell-left-panel [role="separator"][aria-orientation="vertical"] {
+  display: none;
+}
+${IDE_SHELL} ${MAIN_SURFACE_SELECTOR} {
+  background-color: transparent;
+  border-inline-start: 0;
+}
+${IDE_SHELL} ${MAIN_SURFACE_SELECTOR} [data-app-shell-workspace-layout] {
+  border-radius: 0 0 var(--code-codex-pane-radius) var(--code-codex-pane-radius) !important;
+  background-color: var(--code-codex-pane-surface);
+  border: 0;
+}
+${thinScrollbarStyles(NATIVE_SCROLLERS)}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR}:not([data-app-shell-active-page="false"] *) {
   left: var(${CURRENT_LAYOUT_HEADER_LEFT_PROPERTY}) !important;
+  right: 0 !important;
+  height: var(--code-codex-topbar-height);
+  box-sizing: border-box;
+  background-color: var(--code-codex-pane-surface);
+  border: 0;
+  border-radius: var(--code-codex-pane-radius) var(--code-codex-pane-radius) 0 0;
+  container-type: inline-size;
+}
+${IDE_SHELL} ${MAIN_SURFACE_SELECTOR} :has(> [data-editor-column]:not([data-home-suspended])) > [data-editor-column] {
+  margin-block-start: calc(-1 * var(--app-shell-header-height, 0px));
+  margin-inline-end: var(--code-codex-pane-gap);
+}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR} > [data-app-shell-header-slot="start"] {
+  flex: 1 1 auto;
+  min-width: 0 !important;
+  max-width: 100%;
+  grid-template-columns: minmax(0, auto) minmax(0, auto);
+  overflow: hidden;
+}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR} > [data-app-shell-header-slot="start"] :is(button, [data-app-shell-titlebar-content], span) {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR} > [data-app-shell-header-slot="end"] {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR} :is(
+  button[data-code-codex-icon-only-title] > span:first-child,
+  [data-app-shell-titlebar-content]:not(:has(button, a, [role="button"]))
+) {
+  display: none !important;
+}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR} button[data-code-codex-icon-only-title] {
+  padding-inline: 6px;
+}
+${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR} :is([data-code-codex-plus-badge], button[aria-label="显示标签页"], button[aria-label="隐藏标签页"], button[aria-label="Show tabs" i], button[aria-label="Hide tabs" i]) {
+  display: none !important;
 }
 
 /* The injected tree fills the workspace; the native content owns its inset. */
 ${CURRENT_LAYOUT_EXPLORER_SELECTOR} {
   height: 100% !important;
+  margin-inline-end: var(--code-codex-pane-gap, 8px);
   min-height: 0;
 }
 
@@ -481,12 +557,60 @@ function installShellLayoutStyle(): void {
 
 let currentLayoutObservedExplorer: CodeCodexElement | null = null;
 let currentLayoutWidthObserver: ResizeObserver | null = null;
+let currentLayoutChat: Element | null = null;
+let currentTranscript: HTMLElement | null = null;
+let currentTranscriptScrollbar: ReturnType<typeof attachVerticalScrollbar> | undefined;
+let currentTitlebar: HTMLElement | undefined;
+const titlebarChanges = new MutationObserver(() => reconcileTitlebarContent());
+
+function reconcileTitlebarContent(): void {
+  if (!currentTitlebar) return;
+  for (const button of currentTitlebar.querySelectorAll<HTMLButtonElement>('button.conversation-header-control[aria-haspopup="menu"]')) {
+    const first = button.firstElementChild;
+    const last = button.lastElementChild;
+    const title = first?.textContent.trim();
+    if (!title || first?.tagName !== 'SPAN' || last === first || !last?.querySelector('svg')) continue;
+    button.setAttribute('data-code-codex-icon-only-title', '');
+    if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
+  }
+  for (const element of currentTitlebar.querySelectorAll<HTMLElement>('span, button, [role="button"], div')) {
+    if (element.closest('[data-code-codex-icon-only-title]')) continue;
+    if (element.childElementCount > 4 || !/^Codex\+\+(?:\s+v?\d[\w.-]*)?$/i.test(element.textContent.trim())) continue;
+    const parent = element.parentElement;
+    if (parent && parent.textContent.trim() === element.textContent.trim() && parent.childElementCount <= 4 &&
+        !parent.hasAttribute('data-app-shell-header-slot')) continue;
+    element.setAttribute('data-code-codex-plus-badge', '');
+  }
+}
 
 function updateCurrentLayoutHeader(explorer: CodeCodexElement): void {
   const main = qualifiedMainSurface();
   if (!explorer.isConnected || explorer.hasAttribute("data-home-view-hidden") || !main) return;
+  const editor = main.querySelector('[data-editor-column]:not([data-home-suspended])');
+  const chat = editor?.nextElementSibling ?? null;
+  const transcript = (chat ?? main).querySelector<HTMLElement>('.thread-scroll-container');
+  if (transcript !== currentTranscript) {
+    currentTranscriptScrollbar?.dispose();
+    currentTranscript = transcript;
+    currentTranscriptScrollbar = transcript ? attachVerticalScrollbar(transcript, 'conversation') : undefined;
+  }
+  currentTranscriptScrollbar?.refresh();
+  const titlebar = activePageElements<HTMLElement>(document, NATIVE_FIXED_TITLEBAR_SELECTOR).find(header => getComputedStyle(header).position === 'fixed');
+  if (titlebar !== currentTitlebar) {
+    titlebarChanges.disconnect();
+    currentTitlebar = titlebar;
+    if (titlebar) {
+      titlebarChanges.observe(titlebar, { subtree: true, childList: true, characterData: true });
+      reconcileTitlebarContent();
+    }
+  }
+  if (chat !== currentLayoutChat) {
+    if (currentLayoutChat) currentLayoutWidthObserver?.unobserve(currentLayoutChat);
+    currentLayoutChat = chat;
+    if (chat) currentLayoutWidthObserver?.observe(chat);
+  }
   const style=document.documentElement.style;
-  const left=`${main.getBoundingClientRect().left}px`;
+  const left=`${(chat ?? main).getBoundingClientRect().left}px`;
   if(style.getPropertyValue(CURRENT_LAYOUT_HEADER_LEFT_PROPERTY)!==left)style.setProperty(CURRENT_LAYOUT_HEADER_LEFT_PROPERTY,left);
 }
 
@@ -495,6 +619,12 @@ function reconcileCurrentLayoutHeader(explorer: CodeCodexElement | null, strateg
     currentLayoutWidthObserver?.disconnect();
     currentLayoutWidthObserver = null;
     currentLayoutObservedExplorer = null;
+    currentLayoutChat = null;
+    currentTranscriptScrollbar?.dispose();
+    currentTranscriptScrollbar = undefined;
+    currentTranscript = null;
+    currentTitlebar = undefined;
+    titlebarChanges.disconnect();
     document.documentElement.style.removeProperty(CURRENT_LAYOUT_HEADER_LEFT_PROPERTY);
     return;
   }
@@ -503,6 +633,7 @@ function reconcileCurrentLayoutHeader(explorer: CodeCodexElement | null, strateg
     return;
   }
   currentLayoutWidthObserver?.disconnect();
+  currentLayoutChat = null;
   currentLayoutObservedExplorer = explorer;
   let frame=0;
   const update = () => {
@@ -517,6 +648,11 @@ function reconcileCurrentLayoutHeader(explorer: CodeCodexElement | null, strateg
   if (sidebar) currentLayoutWidthObserver.observe(sidebar);
   updateCurrentLayoutHeader(explorer);
 }
+
+document.addEventListener('code-codex:editor-layout', () => {
+  if (currentLayoutObservedExplorer) updateCurrentLayoutHeader(currentLayoutObservedExplorer);
+});
+watchScrollActivity(document, NATIVE_SCROLLERS);
 
 function installTransparentBackgroundStyle(): void {
   optionalPluginExport<() => void>('transparent-background','installTransparentBackgroundStyle')?.();
@@ -686,6 +822,7 @@ export function injectExplorer(): CodeCodexElement | null {
 }
 
 function retireRemountObserver(): void {
+  reconcileCurrentLayoutHeader(null, "");
   remountObserver?.disconnect();
   remountObserver = undefined;
   nativePaintTargets.clear();

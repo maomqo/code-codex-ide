@@ -1,56 +1,10 @@
 export const style4 = String.raw`  .statusbar {
-    position: relative;
+    position: absolute;
+    inset: auto 0 0;
     z-index: 12;
-    grid-row: 4;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 28px;
-    padding: 0 10px 0 12px;
-    color: var(--cle-muted);
-    background: var(--cle-paper-raised);
-    border-top: 1px solid var(--cle-rule);
-    font-size: 11px;
-    line-height: 16px;
+    height: 0;
   }
-  .preview-market-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-width: 0;
-    min-height: 24px;
-    margin: 0 0 0 -6px;
-    padding: 2px 6px;
-    overflow: hidden;
-    color: var(--cle-muted);
-    background: transparent;
-    border: 0;
-    border-radius: 5px;
-    cursor: pointer;
-    text-align: left;
-  }
-  .preview-market-button span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .preview-market-button svg {
-    flex: 0 0 auto;
-    width: 13px;
-    height: 13px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.25;
-  }
-  .preview-market-button:hover,
-  .preview-market-button[aria-expanded="true"] {
-    color: var(--cle-ink);
-    background: var(--cle-hover);
-  }
-  .preview-market-button:focus-visible {
-    outline: 2px solid var(--cle-focus);
-    outline-offset: 0;
-  }
+  .statusbar > button[hidden] { display: none; }
 
   .update-popover {
     position: absolute;
@@ -67,18 +21,6 @@ export const style4 = String.raw`  .statusbar {
     animation: cle-market-in 130ms cubic-bezier(.2, .8, .2, 1) both;
   }
   .update-popover[hidden] { display: none; }
-  .update-popover::after {
-    content: "";
-    position: absolute;
-    right: 18px;
-    bottom: -6px;
-    width: 10px;
-    height: 10px;
-    background: var(--cle-paper-raised);
-    border-right: 1px solid var(--cle-rule-strong);
-    border-bottom: 1px solid var(--cle-rule-strong);
-    transform: rotate(45deg);
-  }
   .update-popover h3 {
     margin: 0;
     color: var(--cle-ink);
@@ -150,18 +92,6 @@ export const style4 = String.raw`  .statusbar {
     background: var(--cle-paper-raised);
     box-shadow: 0 10px 24px rgb(0 0 0 / 25%);
     pointer-events: none;
-  }
-  .preview-market-popover::after {
-    content: "";
-    position: absolute;
-    bottom: -6px;
-    left: 18px;
-    width: 10px;
-    height: 10px;
-    background: var(--cle-paper-raised);
-    border-right: 1px solid var(--cle-rule-strong);
-    border-bottom: 1px solid var(--cle-rule-strong);
-    transform: rotate(45deg);
   }
   .preview-market-header {
     display: flex;

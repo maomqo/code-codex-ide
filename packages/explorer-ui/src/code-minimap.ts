@@ -1,21 +1,44 @@
 import { SYNTAX_TOKEN_KINDS, type SyntaxHighlight, type SyntaxTokenKind } from "./syntax-highlight";
 import { runtimeEvent } from "./runtime-events";
+import { attachVerticalScrollbar, SCROLLBAR_HIT_SIZE, thinScrollbarStyles } from './components/scroll-activity';
 
 export const CODE_MINIMAP_PREFERENCE = "code-codex:code-minimap:v1";
 
 export const codeMinimapStyles = `
-  .code-surface { display: grid; grid-template-columns: minmax(0, 1fr) 96px var(--code-scrollbar-width, 0px); min-width: 0; min-height: 0; overflow: hidden; }
+  .code-surface { display: grid; grid-template-columns: minmax(0, 1fr) 96px var(--code-scrollbar-width, 0px); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
+  .code-surface:has(.code-horizontal-scrollbar:not([hidden])) { grid-template-rows: minmax(0, 1fr) 9px; }
   .code-surface[data-minimap-hidden] { grid-template-columns: minmax(0, 1fr) var(--code-scrollbar-width, 0px); }
   .code-surface[data-minimap-hidden] > .code-minimap { display: none; }
   /* A non-auto inherited scrollbar-color makes Chromium ignore the WebKit
      dimensions below, restoring the source's unwanted vertical track. */
   .code-source-scroller, .code-vertical-scrollbar { scrollbar-color: auto; scrollbar-width: auto; }
-  .code-source-scroller::-webkit-scrollbar { width: 0; height: 12px; }
-  .code-source-scroller::-webkit-scrollbar-thumb, .code-vertical-scrollbar::-webkit-scrollbar-thumb { background: var(--cle-main-muted); border: 3px solid transparent; background-clip: padding-box; border-radius: 8px; }
-  .code-source-scroller::-webkit-scrollbar-track, .code-vertical-scrollbar::-webkit-scrollbar-track { background: transparent; }
+  .code-source-scroller::-webkit-scrollbar { width: 0; height: 0; }
   .code-vertical-scrollbar { min-width: 0; align-self: start; overflow-x: hidden; overflow-y: scroll; background: var(--cle-main-bg); }
-  .code-vertical-scrollbar::-webkit-scrollbar { width: 12px; }
+  ${thinScrollbarStyles('.code-vertical-scrollbar')}
   .code-vertical-scrollbar > div { width: 1px; pointer-events: none; }
+  .code-horizontal-scrollbar[hidden] { display: none; }
+  .code-horizontal-scrollbar {
+    grid-column: 1;
+    appearance: none;
+    width: 100%;
+    height: 9px;
+    margin: 0;
+    background: transparent;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+  .code-horizontal-scrollbar::-webkit-slider-runnable-track { height: 9px; }
+  .code-horizontal-scrollbar::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--cle-scroll-thumb-span, 20%);
+    height: 3px;
+    margin-top: 3px;
+    border-radius: 999px;
+    background-color: transparent;
+  }
+  .code-horizontal-scrollbar:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+    background-color: var(--code-codex-scroll-thumb, #9d9d9d);
+  }
   .code-minimap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--cle-main-bg); touch-action: none; cursor: pointer; color: var(--cle-main-text); }
   .code-minimap canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
   .code-minimap-slider { position: absolute; left: 0; right: 0; background: var(--cle-main-hover); border-block: 1px solid var(--cle-main-line); pointer-events: none; opacity: 0; }
@@ -42,6 +65,8 @@ export class CodeMinimap {
   private readonly slider: HTMLElement;
   private readonly scrollbar: HTMLElement;
   private readonly scrollExtent: HTMLElement;
+  private readonly horizontalScrollbar: HTMLInputElement;
+  private readonly verticalScrollbar: ReturnType<typeof attachVerticalScrollbar>;
   private readonly probes = new Map<SyntaxTokenKind, HTMLElement>();
   private readonly resize: ResizeObserver;
   private readonly theme: MutationObserver;
@@ -93,19 +118,33 @@ export class CodeMinimap {
     this.element.append(this.canvas, this.slider, colors);
     // Keep the editing/reading element as the authoritative scroll position.
     // A native scroll track outside the minimap mirrors its vertical range;
-    // its horizontal scrollbar and caret auto-scroll remain on the source.
+    // The horizontal slider follows the source's real scroll range.
     this.scrollbar = doc.createElement("div");
     this.scrollbar.className = "code-vertical-scrollbar";
     this.scrollbar.setAttribute("aria-hidden", "true");
     this.scrollbar.tabIndex = -1;
     this.scrollExtent = doc.createElement("div");
     this.scrollbar.append(this.scrollExtent);
+    this.horizontalScrollbar = doc.createElement('input');
+    this.horizontalScrollbar.className = 'code-horizontal-scrollbar';
+    this.horizontalScrollbar.type = 'range';
+    this.horizontalScrollbar.min = '0';
+    this.horizontalScrollbar.step = '1';
+    this.horizontalScrollbar.hidden = true;
+    this.horizontalScrollbar.setAttribute('aria-label', 'Scroll code horizontally');
     scroller.classList.add("code-source-scroller");
-    surface.append(this.element, this.scrollbar);
+    surface.append(this.element, this.scrollbar, this.horizontalScrollbar);
+    this.verticalScrollbar = attachVerticalScrollbar(this.scrollbar, 'editor');
     const options = { signal: this.abort.signal };
+    this.horizontalScrollbar.addEventListener('input', () => {
+      scroller.scrollLeft = this.horizontalScrollbar.valueAsNumber;
+    }, options);
     this.lastScrollTop = scroller.scrollTop;
     scroller.addEventListener("scroll", () => {
-      if (this.lastScrollTop !== scroller.scrollTop) this.showScrollActivity();
+      if (this.lastScrollTop !== scroller.scrollTop) {
+        this.showScrollActivity();
+        this.verticalScrollbar.reveal();
+      }
       this.lastScrollTop = scroller.scrollTop;
       this.syncScrollbar(); this.schedule();
     }, { ...options, passive: true });
@@ -188,6 +227,7 @@ export class CodeMinimap {
   setSuspended(suspended: boolean): void {
     if (this.suspended === suspended) return;
     this.suspended = suspended;
+    this.verticalScrollbar.pause(suspended);
     runtimeEvent("code-minimap", "controller", suspended ? "suspended" : "resumed");
     if (suspended) { this.endDrag(); this.resetViewportVisibility(); this.win.cancelAnimationFrame(this.frame); this.frame = 0; }
     else this.invalidate();
@@ -218,13 +258,20 @@ export class CodeMinimap {
   }
   private syncScrollbar(): void {
     const maxScroll = Math.max(0, this.scroller.scrollHeight - this.scroller.clientHeight);
-    this.surface.style.setProperty("--code-scrollbar-width", maxScroll ? "12px" : "0px");
+    this.surface.style.setProperty("--code-scrollbar-width", maxScroll ? `${SCROLLBAR_HIT_SIZE}px` : "0px");
     // Editor footer stays outside the track; a horizontal scrollbar changes
     // clientHeight, so copy the scroll RANGE rather than the total source height.
     this.scrollbar.style.height = `${this.scroller.offsetHeight}px`;
     this.scrollbar.style.marginTop = `${Math.max(0, this.scroller.getBoundingClientRect().top - this.surface.getBoundingClientRect().top)}px`;
     this.scrollExtent.style.height = `${this.scrollbar.clientHeight + maxScroll}px`;
     if (this.scrollbar.scrollTop !== this.scroller.scrollTop) this.scrollbar.scrollTop = this.scroller.scrollTop;
+    const horizontalMax = Math.max(0, this.scroller.scrollWidth - this.scroller.clientWidth);
+    this.horizontalScrollbar.hidden = horizontalMax === 0;
+    this.horizontalScrollbar.max = String(horizontalMax);
+    this.horizontalScrollbar.valueAsNumber = this.scroller.scrollLeft;
+    const thumb = this.scroller.clientWidth / Math.max(1, this.scroller.scrollWidth) * 100;
+    this.horizontalScrollbar.style.setProperty('--cle-scroll-thumb-span', `clamp(15px, ${thumb * .44}%, 64px)`);
+    this.verticalScrollbar.refresh();
   }
   private paint(): void {
     const hidden = !this.enabled || this.surface.clientWidth < 520;
@@ -316,8 +363,9 @@ export class CodeMinimap {
     runtimeEvent("code-minimap", "controller", "disposed", { lineCount: this.rows.length });
     this.win.cancelAnimationFrame(this.frame); this.frame = 0;
     this.abort.abort(); this.resize.disconnect(); this.theme.disconnect();
+    this.verticalScrollbar.dispose();
     this.scroller.classList.remove("code-source-scroller");
-    this.scrollbar.remove(); this.surface.style.removeProperty("--code-scrollbar-width");
+    this.scrollbar.remove(); this.horizontalScrollbar.remove(); this.surface.style.removeProperty("--code-scrollbar-width");
     this.rows = []; this.probes.clear(); this.canvas.width = this.canvas.height = 0;
   }
 }

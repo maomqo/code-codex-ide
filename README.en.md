@@ -1,5 +1,11 @@
 # Code-Codex
 
+## Code-Codex IDE edition
+
+This edition adds a local drive explorer, a separate editor pane, and launch integration for Codex Desktop on Windows. Open **Codex IDE** or an integrated **Codex++** shortcut to load the IDE.
+
+[Windows installer](https://github.com/maomqo/code-codex-ide/releases/latest) · [Installation and build guide](docs/local-ide-release.md) · [Upstream Code-Codex](https://github.com/Rice-dog/code-codex)
+
 Windows startup can offer a consent-based graceful restart when an unmanaged
 official Codex instance is already open. The dialog warns about interrupted tasks
 and unsaved changes, with an optional remembered choice. See [startup conflict

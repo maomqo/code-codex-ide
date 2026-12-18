@@ -16,13 +16,14 @@ import { DETACHED_EDIT_TTL_MS } from "../../core/configuration/explorer";
 import { type MainPreviewFileView } from "../../file-preview/contracts";
 import { recordCaughtRuntimeError } from "../../runtime-operations";
 import { editSaveError,encodeBase64,normalizePreview,restoreLineEndings } from "../preview/responses";
+import { saveLocalCopy, saveLocalFile } from '../preview/local-file';
 export interface PreviewEditingControllerPorts {
  readonly connected:boolean;
  readonly dismissed:boolean;
  readonly workspaceSession:Readonly<WorkspaceSession<WorkspaceBridge>>;
  readonly activePreviewPath:string | null;
  readonly editModeButton:HTMLButtonElement;
- readonly restoreDetachedTab:(saved:Pick<PreviewTab,"path"|"name"|"view">)=>PreviewTab;
+ readonly restoreDetachedTab:(saved:Pick<PreviewTab,"path"|"name"|"view"|"localFile">)=>PreviewTab;
   readonly activatePreviewPath: (path: string | null) => void;
   readonly element: HTMLElement;
   readonly previewTabs: readonly PreviewTab[];
@@ -46,6 +47,7 @@ export interface PreviewEditingControllerPorts {
 export class PreviewEditingController {
   reportConflict(message:string):void { this.drafts.error=message; }
   readonly drafts = new DraftStore();
+  #autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly host: PreviewEditingControllerPorts) { }
   toggleEditing(): void {
     if(this.drafts.saving) return;
@@ -67,6 +69,10 @@ export class PreviewEditingController {
 
     const tab=this.activeEditableTab();
     if(!tab) return;
+    this.startEditing(tab);
+  }
+  startEditing(tab: PreviewTab): void {
+    if (this.drafts.path || !isEditablePreview(tab.view)) return;
     this.drafts.path=tab.path;
     this.drafts.text=normalizeTextareaText(previewText(tab.view));
     this.drafts.error=undefined;
@@ -75,6 +81,21 @@ export class PreviewEditingController {
     this.drafts.session+=1;
     this.host.syncMainPreview();
     this.host.announce(`Editing ${tab.name}`);
+  }
+  updateDraft(text: string): void {
+    this.drafts.text = text;
+    this.drafts.revision += 1;
+    this.syncEditModeButton();
+    if (this.#autoSaveTimer) clearTimeout(this.#autoSaveTimer);
+    this.#autoSaveTimer = undefined;
+    if (!this.isAutoSavingFile() || !this.isEditDirty() || this.drafts.error) return;
+    this.#autoSaveTimer = setTimeout(() => {
+      this.#autoSaveTimer = undefined;
+      if (this.isEditDirty()) void this.saveEditing(false);
+    }, 750);
+  }
+  isAutoSavingFile(): boolean {
+    return Boolean(this.host.previewTabs.find(tab => tab.path === this.drafts.path && /\.py$/i.test(tab.name)));
   }
   preserveDetachedDraft(): void {
     if(!this.host.threadId||!this.drafts.path||!this.isEditDirty()) return;
@@ -85,6 +106,7 @@ export class PreviewEditingController {
       threadId: this.host.threadId,
       path: tab.path,
       name: tab.name,
+      ...(tab.localFile ? { localFile: tab.localFile } : {}),
       draft: this.drafts.text,
       view: tab.view,
       bootstrap: this.host.nativeReconnectMarker,
@@ -115,6 +137,8 @@ export class PreviewEditingController {
   }
   async saveEditing(exitAfterSave: boolean): Promise<void> {
     if(this.drafts.saving||!this.drafts.path) return;
+    if (this.#autoSaveTimer) clearTimeout(this.#autoSaveTimer);
+    this.#autoSaveTimer = undefined;
     const tab=this.host.previewTabs.find((candidate) => candidate.path===this.drafts.path);
     if(!tab||!isEditablePreview(tab.view)||!tab.view.version) {
       this.drafts.error="This file is no longer available for editing. Reload it to continue.";
@@ -124,7 +148,7 @@ export class PreviewEditingController {
     const bridge=this.host.bridge;
     const context=this.host.context;
     const mainPreview=this.host.mainPreview;
-    if(!bridge?.available||!context||!mainPreview?.isConnected) {
+    if(!mainPreview?.isConnected || (!tab.localFile && (!bridge?.available || !context))) {
       this.drafts.error="Code-Codex is disconnected. Your draft has been kept.";
       this.host.syncMainPreview();
       return;
@@ -148,6 +172,27 @@ export class PreviewEditingController {
     this.drafts.saving=true;
     this.drafts.error=undefined;
     this.host.syncMainPreview();
+
+    if (tab.localFile) {
+      try {
+        const preview = await saveLocalFile(tab.localFile, tab.view.version, encoded);
+        if (this.drafts.session === editSession && this.host.previewTabs.includes(tab)) {
+          this.finishSuccessfulSave(tab, preview, operation, exitAfterSave);
+        }
+      } catch (error) {
+        if (this.drafts.session !== editSession || !this.host.previewTabs.includes(tab)) return;
+        this.drafts.saving = false;
+        this.drafts.error = error instanceof DOMException && error.name === 'NotAllowedError'
+          ? 'Windows denied permission to save this file. Your draft has been kept.'
+          : editSaveError(error);
+        this.host.syncMainPreview();
+        this.host.announce(`Changes to ${tab.name} were not saved`);
+        this.host.flushQueuedMainPreviewReconcile();
+        this.host.flushQueuedThreadSwitch();
+      }
+      return;
+    }
+    if (!bridge || !context) return;
 
     try {
       const raw=await bridge.request<unknown>("explorer.preview.save",{
@@ -189,6 +234,35 @@ export class PreviewEditingController {
       this.host.announce(`Changes to ${tab.name} were not saved`);
       this.host.flushQueuedMainPreviewReconcile();
       this.host.flushQueuedThreadSwitch();
+    }
+  }
+  async saveCopy(): Promise<void> {
+    if (this.drafts.saving || !this.drafts.path) return;
+    const tab = this.host.previewTabs.find(candidate => candidate.path === this.drafts.path);
+    if (!tab || !isEditablePreview(tab.view)) return;
+    const encoded = new TextEncoder().encode(restoreLineEndings(this.drafts.text, tab.view.lineEnding));
+    if (encoded.length > 64 * 1024) {
+      this.drafts.error = 'This draft is larger than the 64 KB editing limit.';
+      this.host.syncMainPreview();
+      return;
+    }
+    const session = this.drafts.session;
+    this.drafts.saving = true;
+    this.drafts.error = undefined;
+    this.host.syncMainPreview();
+    try {
+      const name = await saveLocalCopy(this.host.element.ownerDocument, tab.name, encoded, tab.localFile);
+      if (name && this.drafts.session === session) this.host.announce(`Saved a copy as ${name}`);
+    } catch (error) {
+      if (this.drafts.session === session) this.drafts.error = error instanceof ExplorerBridgeError && error.code === 'SAME_FILE'
+        ? error.message : editSaveError(error);
+    } finally {
+      if (this.drafts.session === session) {
+        this.drafts.saving = false;
+        this.host.syncMainPreview();
+        this.host.flushQueuedMainPreviewReconcile();
+        this.host.flushQueuedThreadSwitch();
+      }
     }
   }
   async verifySavedPreview(
@@ -265,6 +339,8 @@ export class PreviewEditingController {
     }
   }
   clearEditing(sync=true): boolean {
+    if (this.#autoSaveTimer) clearTimeout(this.#autoSaveTimer);
+    this.#autoSaveTimer = undefined;
     this.drafts.path=null;
     this.drafts.text="";
     this.drafts.error=undefined;

@@ -44,6 +44,11 @@ import { FileActionsController } from "../features/workspace/file-actions";
 import { PreviewEditingController } from "../features/workspace/preview-editing";
 import { PreviewRequestsController } from "../features/workspace/preview-requests";
 import { PreviewWorkspaceController } from "../features/workspace/preview-workspace";
+import { pickLocalFile } from '../features/preview/local-file';
+import { LocalDiskTree } from '../features/workspace/local-disk-tree';
+import { attachPaneDivider, paneDividerStyles } from '../components/pane-divider';
+import { DEFAULT_FILE_PREVIEWER_IDS } from '../core/configuration/explorer';
+import { attachVerticalScrollbar, thinScrollbarStyles, watchScrollActivity } from '../components/scroll-activity';
 import { TreeInteractionController } from "../features/workspace/tree-interaction";
 import { incomingUpdateVersion, UpdatesController } from "../features/workspace/updates";
 import releaseNotes from '../release-notes.json';
@@ -63,7 +68,7 @@ import { backgroundSettingsText,bilingualLabelMarkup } from "../components/param
 import { auroraIonosphereBackgroundCardMarkup,auroraIonosphereSettingsPanelMarkup,blackHoleBackgroundCardMarkup,blackHoleSettingsPanelMarkup,blinkingSquaresCardMarkup,blinkingSquaresPanelMarkup,cloudTrainCardMarkup,cloudTrainPanelMarkup,formatAuroraIonosphereControlValue,formatBlackHoleControlValue,formatGlowHorizonControlValue,formatHeavenlyCloudControlValue,formatMilkyWayControlValue,gitHistoryCardMarkup,gitHistoryPanelMarkup,glowHorizonBackgroundCardMarkup,glowHorizonSettingsPanelMarkup,heavenlyCloudBackgroundCardMarkup,heavenlyCloudSettingsPanelMarkup,mediaPreviewRoute,milkyWayBackgroundCardMarkup,milkyWaySettingsPanelMarkup,mountainCardMarkup,mountainPanelMarkup,particleBackgroundCardMarkup,particleSettingsPanelMarkup,pixelSculptCardMarkup,pixelSculptPanelMarkup,previewerCardMarkup,startupTransitionCardMarkup,startupTransitionPanelMarkup,transparentBackgroundCardMarkup } from "../components/plugin-templates";
 import { type BootstrapConfig,type ChangeKind,type ExplorerChange,type ExplorerSettings,type ExplorerViewState } from "../contracts/bridge";
 import { type BackgroundSettingsLanguage,type BlackHoleColorSettingKey,type BlackHoleNumericControlDefinition,type BlackHoleNumericSettingKey,type BlackHolePresetName,type GlowHorizonNumericControlDefinition,type GlowHorizonNumericSettingKey,type HeavenlyCloudNumericControlDefinition,type HeavenlyCloudNumericSettingKey,type ParticleImageTransformControlDefinition,type ParticleImageTransformKey,type ParticleNumericControlDefinition,type ParticleNumericSettingKey,type PreviewMarketCategory,type PreviewTab,type PreviewerDefinition,type StateCopy } from "../contracts/explorer-model";
-import { asRecord,errorCode,isTransientBootstrapError,normalizeChange,normalizeContext,normalizeHeaderLabel,normalizeList,normalizeSettings } from "../core/bridge/response-validation";
+import { asRecord,errorCode,isTransientBootstrapError,normalizeChange,normalizeContext,normalizeList,normalizeSettings } from "../core/bridge/response-validation";
 import { ACTION_NOTICE_DURATION_MS,APPEARANCE_PLUGIN_IDS,APPEARANCE_PLUGIN_SETTINGS_KEY,AURORA_IONOSPHERE_BACKGROUND_PLUGIN_ID,AURORA_IONOSPHERE_NUMERIC_CONTROL_DEFINITIONS,BLACK_HOLE_BACKGROUND_PLUGIN_ID,BLACK_HOLE_BACKGROUND_PRESETS,BLACK_HOLE_NUMERIC_CONTROL_DEFINITIONS,BLINKING_SQUARES_BACKGROUND_PLUGIN_ID,BOOTSTRAP_RETRY_DELAY_MS,CLOUD_TRAIN_BACKGROUND_PLUGIN_ID,DEFAULT_SETTINGS,FORCED_COLORS_QUERY,GLOW_HORIZON_BACKGROUND_PLUGIN_ID,GLOW_HORIZON_NUMERIC_CONTROL_DEFINITIONS,HEAVENLY_CLOUD_BACKGROUND_PLUGIN_ID,HEAVENLY_CLOUD_NUMERIC_CONTROL_DEFINITIONS,MAX_WIDTH,MILKY_WAY_BACKGROUND_PLUGIN_ID,MIN_WIDTH,MOUNTAIN_BACKGROUND_PLUGIN_ID,PAGE_SIZE,PARTICLE_BACKGROUND_PLUGIN_ID,PARTICLE_IMAGE_TRANSFORM_CONTROL_DEFINITIONS,PARTICLE_NUMERIC_CONTROL_DEFINITIONS,PIXEL_SCULPT_BACKGROUND_PLUGIN_ID,PREVIEWER_DEFINITIONS,PREVIEWER_IDS,PREVIEWER_SETTINGS_KEY,REDUCED_TRANSPARENCY_QUERY,SETTINGS_KEY,TRANSPARENT_BACKGROUND_ATTRIBUTE,TRANSPARENT_BACKGROUND_HEALTH_INTERVAL_MS,TRANSPARENT_BACKGROUND_PLUGIN_ID } from "../core/configuration/explorer";
 import { MAIN_PREVIEW_TAG } from "../core/preview/configuration";
 import { readParticleThemeLease,transferParticleThemeLease } from "../host/appearance/theme-lease";
@@ -71,6 +76,7 @@ import {readCodexAppearanceTheme,writeCodexAppearanceTheme} from "../host/appear
 import { WindowTransparencyResult,transparencyActionError,validateTransparencyResult } from "../host/native-surfaces/window-result";
 import { localizeOwnedUi,parameterLanguage,subscribeLanguage } from "../i18n";
 import { icons } from "../icons";
+import { paneIcons } from "../pane-icons";
 import { cloneParticleMorphCurve,normalizeParticleSettings } from "../particle-image-startup";
 import { getAuroraIonosphereBackgroundController } from "../plugin-host/backgrounds/aurora-ionosphere";
 import { getBlackHoleBackgroundController } from "../plugin-host/backgrounds/black-hole";
@@ -134,6 +140,7 @@ export class CodeCodexElement extends HTMLElement {
         get detachMainPreview(){return owner.#detachMainPreview.bind(owner);},
         get clearEditing(){return owner.#previeweditingSettings.clearEditing.bind(owner.#previeweditingSettings);},
         get editDraft(){return owner.#previeweditingSettings.drafts.text;},
+        startEditing:tab=>owner.#previeweditingSettings.startEditing(tab),
         get enabledPreviewers(){return owner.#enabledPreviewers;},
         get syncEditModeButton(){return owner.#previeweditingSettings.syncEditModeButton.bind(owner.#previeweditingSettings);}
       });}
@@ -454,9 +461,13 @@ export class CodeCodexElement extends HTMLElement {
     readonly #statePanel: HTMLElement;
     readonly #loadingVeil: HTMLElement;
     readonly #projectName: HTMLElement;
-    readonly #rootLabel: HTMLElement;
     readonly #masthead: HTMLElement;
     readonly #editModeButton: HTMLButtonElement;
+    readonly #openLocalFileButton: HTMLButtonElement;
+    readonly #localFileInput: HTMLInputElement;
+    readonly #diskTree: LocalDiskTree;
+    #diskScrollbar: ReturnType<typeof attachVerticalScrollbar> | undefined;
+    #localFilePickerOpen = false;
     readonly #statusCode: HTMLButtonElement;
     readonly #updatePopover: HTMLElement;
     readonly #updateMessage: HTMLElement;
@@ -609,35 +620,37 @@ export class CodeCodexElement extends HTMLElement {
         this.#shadow = this.attachShadow({ mode: "open" });
         observePluginControls(this.#shadow);
         this.#shadow.innerHTML = `
-      <style>${styles}${SURFACE_OPACITY_TREE_CSS}</style>
+      <style>${styles}${SURFACE_OPACITY_TREE_CSS}${paneDividerStyles}${thinScrollbarStyles('.disk-tree')}</style>
       <div class="frame">
         <div class="activity-bus" aria-hidden="true"></div>
-        <header class="masthead" data-root-visible="true">
-          <div class="identity">
-            <div class="eyebrow"><button class="edit-mode-toggle" type="button" aria-pressed="false" disabled>Read only</button></div>
-            <h2 class="project-name">Code-Codex</h2>
-            <div class="root-label">Waiting for local task</div>
-          </div>
+        <header class="masthead" data-root-visible="false">
+          <button class="edit-mode-toggle" type="button" hidden disabled></button>
+          <h2 class="project-name">File Explorer</h2>
           <div class="masthead-actions">
-            <button class="icon-button refresh" type="button" title="Refresh visible directories" aria-label="Refresh visible directories">${icons.refresh}</button>
-            <button class="icon-button collapse" type="button" title="Collapse explorer" aria-label="Collapse explorer">${icons.collapse}</button>
-            <button class="icon-button disable" type="button" title="Hide until a conversation is selected" aria-label="Hide Code-Codex until a conversation is selected">${icons.close}</button>
+            <button class="icon-button open-local-file" type="button" title="Open local file (Ctrl+O)" aria-label="Open local file" aria-keyshortcuts="Control+O">${paneIcons.open}</button>
+            <input class="local-file-picker" type="file" hidden>
+            <button class="icon-button refresh" type="button" title="Refresh visible directories" aria-label="Refresh visible directories">${paneIcons.refresh}</button>
+            <button class="icon-button collapse" type="button" title="Collapse explorer" aria-label="Collapse explorer">${paneIcons.collapse}</button>
+            <button class="icon-button disable" type="button" title="Hide until a conversation is selected" aria-label="Hide Code-Codex until a conversation is selected">${paneIcons.close}</button>
           </div>
         </header>
-        <div class="file-search-toolbar" hidden>
-          <label class="file-search">
-            <span class="sr-only">Filter loaded files</span>
-            <span class="file-search-icon" aria-hidden="true">${icons.search}</span>
-            <input class="file-filter" name="file-filter" type="search" placeholder="Filter files…" aria-label="Filter loaded files" aria-controls="cle-tree" autocomplete="off" spellcheck="false">
-          </label>
+        <div class="disk-tree"></div>
+        <div hidden inert>
+          <div class="file-search-toolbar" hidden>
+            <label class="file-search">
+              <span class="sr-only">Filter loaded files</span>
+              <span class="file-search-icon" aria-hidden="true">${icons.search}</span>
+              <input class="file-filter" name="file-filter" type="search" placeholder="Filter files…" aria-label="Filter loaded files" aria-controls="cle-tree" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="tree-shell" id="cle-tree" role="tree" aria-label="Project files" aria-multiselectable="true" tabindex="0">
+            <div class="file-filter-empty" role="status" hidden>No loaded files match this filter.</div>
+            <div class="tree-spacer"><div class="tree-window"></div><div class="tree-marquee" aria-hidden="true" hidden></div></div>
+          </div>
+          <section class="state" hidden></section>
+          <div class="loading-veil" aria-hidden="true"><span class="loading-chip">Switching project</span></div>
         </div>
-        <div class="tree-shell" id="cle-tree" role="tree" aria-label="Project files" aria-multiselectable="true" tabindex="0">
-          <div class="file-filter-empty" role="status" hidden>No loaded files match this filter.</div>
-          <div class="tree-spacer"><div class="tree-window"></div><div class="tree-marquee" aria-hidden="true" hidden></div></div>
-        </div>
-        <section class="state" hidden></section>
         ${gitHistoryPanelMarkup()}
-        <div class="loading-veil" aria-hidden="true"><span class="loading-chip">Switching project</span></div>
         <footer class="statusbar">
           <div class="preview-market-popover" id="cle-preview-market" role="dialog" aria-modal="false" aria-labelledby="cle-preview-market-title" hidden>
             <div class="preview-market-header">
@@ -661,7 +674,7 @@ export class CodeCodexElement extends HTMLElement {
               </section>
             </div>
           </div>
-          <button class="preview-market-button" type="button" aria-haspopup="dialog" aria-controls="cle-preview-market" aria-expanded="false">${icons.preview}<span>Preview Market</span></button>
+          <button class="preview-market-button" type="button" aria-haspopup="dialog" aria-controls="cle-preview-market" aria-expanded="false" hidden>Preview Market</button>
           <div class="update-popover" id="cle-update-dialog" role="dialog" aria-modal="false" aria-labelledby="cle-update-title" aria-describedby="cle-update-message" hidden>
             <h3 id="cle-update-title">Code-Codex update available</h3>
             <p class="update-message" id="cle-update-message" role="status"></p>
@@ -670,12 +683,12 @@ export class CodeCodexElement extends HTMLElement {
               <button class="update-install" type="button">Update</button>
             </div>
           </div>
-          <button class="status-code" type="button" title="Check GitHub for updates" aria-label="Check GitHub for updates" aria-haspopup="dialog" aria-controls="cle-update-dialog" aria-expanded="false">WAIT</button>
+          <button class="status-code" type="button" title="Check GitHub for updates" aria-label="Check GitHub for updates" aria-haspopup="dialog" aria-controls="cle-update-dialog" aria-expanded="false" hidden>WAIT</button>
         </footer>
         <div class="action-notice" popover="manual" role="status" hidden></div>
         <div class="context-menu" role="menu" aria-label="Explorer actions" aria-busy="false" hidden></div>
-        <div class="resize-handle" role="separator" aria-label="Resize explorer" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="480" aria-valuenow="260" tabindex="0"></div>
       </div>
+      <div class="pane-divider resize-handle" role="separator" aria-label="Resize explorer" aria-orientation="vertical" tabindex="0"></div>
       ${particleSettingsPanelMarkup()}
       ${blackHoleSettingsPanelMarkup()}
       ${glowHorizonSettingsPanelMarkup()}
@@ -688,7 +701,7 @@ export class CodeCodexElement extends HTMLElement {
       ${blinkingSquaresPanelMarkup()}
       ${startupTransitionPanelMarkup()}
       ${lunarEarthrisePanelMarkup()}${liquidAsciiPanelMarkup()}${spectralDrapePanelMarkup()}${shallowOceanPanelMarkup()}${asciiTilesPanelMarkup()}${surfaceOpacityPanelMarkup(bilingualLabelMarkup)}${multiAccountPanelMarkup()}${lanRemotePanelMarkup()}${pixelCompanionPanelMarkup()}
-      <button class="collapsed-tab" type="button" title="Open Code-Codex" aria-label="Open Code-Codex">${icons.collapse}</button>
+      <button class="collapsed-tab" type="button" title="Open Code-Codex" aria-label="Open Code-Codex">${paneIcons.expand}</button>
       <div class="sr-only live-region" aria-live="polite" aria-atomic="true"></div>
     `;
         applyPluginCardIcons(this.#shadow);
@@ -718,9 +731,14 @@ export class CodeCodexElement extends HTMLElement {
         this.#statePanel = this.#required<HTMLElement>(".state");
         this.#loadingVeil = this.#required<HTMLElement>(".loading-veil");
         this.#projectName = this.#required<HTMLElement>(".project-name");
-        this.#rootLabel = this.#required<HTMLElement>(".root-label");
         this.#masthead = this.#required<HTMLElement>(".masthead");
         this.#editModeButton = this.#required<HTMLButtonElement>(".edit-mode-toggle");
+        this.#openLocalFileButton = this.#required<HTMLButtonElement>('.open-local-file');
+        this.#localFileInput = this.#required<HTMLInputElement>('.local-file-picker');
+        this.#diskTree = new LocalDiskTree(this.#required<HTMLElement>('.disk-tree'), entry => {
+            this.#previewWorkspace.openLocalFile({ name: entry.name, diskPath: entry.path });
+        }, message => this.#showActionNotice(message, 'error'));
+        watchScrollActivity(this.#shadow, '.disk-tree');
         this.#statusCode = this.#required<HTMLButtonElement>(".status-code");
         this.#versionFeedback = new VersionFeedback(this.#statusCode, () => this.#renderStatus());
         this.#updatePopover = this.#required<HTMLElement>(".update-popover");
@@ -895,6 +913,14 @@ export class CodeCodexElement extends HTMLElement {
         this.#fileFilterInput = this.#required<HTMLInputElement>(".file-filter");
         this.#fileFilterEmpty = this.#required<HTMLElement>(".file-filter-empty");
         this.#resizeHandle = this.#required<HTMLElement>(".resize-handle");
+        attachPaneDivider(this.#resizeHandle, () => ({
+            current: this.#effectiveWidth(), minimum: Math.min(MIN_WIDTH, this.#effectiveWidth()),
+            maximum: Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.floor(window.innerWidth * .42))), initial: 260,
+        }), width => {
+            this.#settings = { ...this.#settings, width };
+            this.#applySettings();
+            this.#persistSettings();
+        })();
         this.#contextMenu = this.#required<HTMLElement>(".context-menu");
         this.#actionNotice = this.#required<HTMLElement>(".action-notice");
         this.#marqueeElement = this.#required<HTMLElement>(".tree-marquee");
@@ -904,6 +930,9 @@ export class CodeCodexElement extends HTMLElement {
         if (this.#connected)
             return;
         this.#connected = true;
+        this.#diskScrollbar = attachVerticalScrollbar(this.#required<HTMLElement>('.disk-tree'), 'explorer');
+        this.ownerDocument.addEventListener('keydown', this.#onOpenLocalFileKey, true);
+        this.#syncLocalFileLabel();
         const fromVersion = incomingUpdateVersion(__CODE_CODEX_VERSION__);
         this.#marketFirstLook.initialize(releaseNotes.version === __CODE_CODEX_VERSION__ && fromVersion === releaseNotes.previousVersion
             ? releaseNotes.newPluginIds : []);
@@ -1203,6 +1232,9 @@ export class CodeCodexElement extends HTMLElement {
         });
     }
     #disposeDisconnected(): void {
+        this.#diskScrollbar?.dispose();
+        this.#diskScrollbar = undefined;
+        this.ownerDocument.removeEventListener('keydown', this.#onOpenLocalFileKey, true);
         this.#whiteCat.dispose();
         if (this.#customBackgroundClick)
             this.#shadow.removeEventListener('click', this.#customBackgroundClick, true);
@@ -1335,7 +1367,7 @@ export class CodeCodexElement extends HTMLElement {
         this.#announce(collapsed ? "Explorer collapsed" : "Explorer opened");
         if (!collapsed) {
             this.#treeinteractionSettings.renderVisible();
-            requestAnimationFrame(() => this.#treeShell.focus());
+            requestAnimationFrame(() => this.#diskTree.focus());
         }
     }
     openCompatibilityPreview(index: number, path: string): void {
@@ -1593,7 +1625,7 @@ export class CodeCodexElement extends HTMLElement {
             return;
         const nextSurface = surface?.isConnected ? surface : undefined;
         const alreadyReconciled = nextSurface === this.#mainPreviewSurface &&
-            (!this.#mainPreview || this.#mainPreview.parentElement === nextSurface);
+            (!this.#mainPreview || this.#mainPreview.parentElement === this.#editorParent(nextSurface));
         if (this.#previeweditingSettings.drafts.saving) {
             this.#queuedMainPreviewReconcile = alreadyReconciled ? undefined : { surface: nextSurface };
             return;
@@ -1794,6 +1826,7 @@ export class CodeCodexElement extends HTMLElement {
     }
     #applyGlobalLanguage(language: BackgroundSettingsLanguage): void {
         this.#backgroundSettingsLanguage = language;
+        this.#syncLocalFileLabel();
         this.#syncBackgroundSettingsLanguagePresentation();
         // The owned-root adapter changes labels in place. Do not re-render
         // controllers or overwrite a focused numeric editor's uncommitted draft.
@@ -1813,6 +1846,7 @@ export class CodeCodexElement extends HTMLElement {
     #bindDomEvents(): void {
         if (!this.#domEventsBound) {
             this.#domEventsBound = true;
+            this.#openLocalFileButton.addEventListener('click', () => void this.#openLocalFile());
             this.#collapseButton.addEventListener("click", () => this.collapse(true));
             this.#collapsedTab.addEventListener("click", () => this.collapse(false));
             this.#editModeButton.addEventListener("click", () => this.#previeweditingSettings.toggleEditing());
@@ -2134,7 +2168,7 @@ export class CodeCodexElement extends HTMLElement {
             this.#disableButton.addEventListener("click", () => void this.disable());
             this.#fileFilterInput.addEventListener("input", () => this.#treeinteractionSettings.applyFileFilter(this.#fileFilterInput.value));
             this.#fileFilterInput.addEventListener("keydown", (event) => this.#treeinteractionSettings.onFileFilterKeyDown(event));
-            this.#refreshButton.addEventListener("click", () => this.refresh());
+            this.#refreshButton.addEventListener("click", () => { this.refresh(); void this.#diskTree.refresh(); });
             this.#treeShell.addEventListener("scroll", () => {
                 this.#fileactionsSettings.closeContextMenu(false);
                 this.#treeinteractionSettings.renderVisible();
@@ -2165,8 +2199,6 @@ export class CodeCodexElement extends HTMLElement {
             this.#contextMenu.addEventListener("keydown", (event) => this.#fileactionsSettings.onContextMenuKeyDown(event));
             this.#contextMenu.addEventListener("submit", (event) => this.#fileactionsSettings.onContextMenuSubmit(event));
             this.#contextMenu.addEventListener("input", () => this.#fileactionsSettings.clearContextMenuError());
-            this.#resizeHandle.addEventListener("pointerdown", (event) => this.#startResize(event));
-            this.#resizeHandle.addEventListener("keydown", (event) => this.#onResizeKeyDown(event));
         }
         window.addEventListener("resize", this.#onWindowResize);
         window.addEventListener("beforeunload", this.#onBeforeUnload);
@@ -2516,18 +2548,19 @@ export class CodeCodexElement extends HTMLElement {
                 diagnostic.finish('cached', { workspacePreserved: true });
                 return;
             }
-            if (this.#previeweditingSettings.drafts.saving) {
+            const editingTab = this.#previewWorkspace.previewTabs.find(tab => tab.path === this.#previeweditingSettings.drafts.path);
+            if (this.#previeweditingSettings.drafts.saving && !editingTab?.localFile) {
                 this.#queuedThreadSwitch = { threadId, force };
                 diagnostic.finish('queued', { reason: 'File save in progress' });
                 this.#announce("Task switch queued until the current save finishes");
                 return;
             }
-            if (!this.#previeweditingSettings.leaveEditing("Switch tasks and discard your unsaved changes?")) {
+            if (editingTab && !editingTab.localFile && !this.#previeweditingSettings.leaveEditing("Switch tasks and discard your unsaved changes?")) {
                 this.#queuedThreadSwitch = { threadId, force };
                 diagnostic.finish('deferred', { reason: 'Unsaved edits retained' });
                 return;
             }
-            this.#previewWorkspace.purgePreviewTabs(false);
+            this.#previewWorkspace.purgePreviewTabs(false, true);
             const selectionChanged = threadId !== this.#workspaceSession.threadId;
             const ownedTree = this.#ownedTree;
             const retainWhileResolving = !!threadId && !!ownedTree && this.#watching && this.#state === "ready" && !force;
@@ -2594,7 +2627,6 @@ export class CodeCodexElement extends HTMLElement {
                     this.#treeinteractionSettings.clearSelection(false);
                 }
                 this.#setState("loading");
-                this.#setHeader(context.projectName, context.rootName);
                 const rawList = await this.#requestBootstrap<unknown>(bridge, generation, "explorer.list", { relativePath: "", limit: PAGE_SIZE });
                 if (generation !== this.#workspaceSession.generation)
                     return;
@@ -2703,12 +2735,11 @@ export class CodeCodexElement extends HTMLElement {
         this.#watching = false;
         this.#ownedTree = undefined;
         this.#workspaceSession.context = undefined;
-        this.#previewWorkspace.purgePreviewTabs(false);
+        this.#previewWorkspace.purgePreviewTabs(false, true);
         this.#treeinteractionSettings.model.reset();
         this.#treeinteractionSettings.clearSelection(false);
         this.#treeinteractionSettings.rows = [];
         this.#treeinteractionSettings.allRowCount = 0;
-        this.#setHeader("Code-Codex", "No local project detected");
         this.#setState("no-project");
     }
     #refreshLoadedDirectories(): Promise<void> {
@@ -2843,7 +2874,7 @@ export class CodeCodexElement extends HTMLElement {
                 this.#previewWorkspace.syncMainPreview();
             }
             else {
-                this.#previewWorkspace.purgePreviewTabs();
+                this.#previewWorkspace.purgePreviewTabs(true, true);
             }
         }
         this.#state = state;
@@ -2915,16 +2946,6 @@ export class CodeCodexElement extends HTMLElement {
             return { title: "Project moved", copy: "The workspace directory no longer exists at its registered location.", action: "Retry" };
         return { title: "Project could not load", copy: "The local file index did not respond. The Codex interface is unchanged and no files were modified.", action: "Retry" };
     }
-    #setHeader(project: string, root: string): void {
-        this.#projectName.textContent = project;
-        this.#projectName.title = project;
-        this.#rootLabel.toggleAttribute("data-i18n-skip", Boolean(this.#workspaceSession.context));
-        this.#rootLabel.textContent = root;
-        this.#rootLabel.title = root;
-        const duplicate = normalizeHeaderLabel(project) === normalizeHeaderLabel(root);
-        this.#rootLabel.hidden = duplicate;
-        this.#masthead.dataset.rootVisible = String(!duplicate);
-    }
     #flushQueuedMainPreviewReconcile(): void {
         const queued = this.#queuedMainPreviewReconcile;
         if (!queued || this.#previeweditingSettings.drafts.saving)
@@ -2965,8 +2986,9 @@ export class CodeCodexElement extends HTMLElement {
         const qualifiedSurfaces = activePageElements(document, MAIN_SURFACE_SELECTOR);
         if (qualifiedSurfaces.length !== 1 || qualifiedSurfaces[0] !== surface)
             return undefined;
+        const parent = this.#editorParent(surface) ?? surface;
         if (this.#mainPreview) {
-            this.#mainPreview.reparent(surface);
+            this.#mainPreview.reparent(parent);
             this.#mainPreview.setSuspended(false);
             return this.#mainPreview;
         }
@@ -2974,15 +2996,21 @@ export class CodeCodexElement extends HTMLElement {
         registerMainPreviewElement();
         const preview = document.createElement(MAIN_PREVIEW_TAG) as CodeCodexMainPreviewElement;
         preview.dataset.codeCodexOwned = "true";
+        preview.setAttribute('data-editor-column', '');
         this.#mirrorThemeToMainPreview(preview);
         preview.addEventListener("cle-main-preview-activate", this.#onMainPreviewActivate as EventListener);
         preview.addEventListener("cle-main-preview-close", this.#onMainPreviewClose as EventListener);
         preview.addEventListener("cle-main-preview-draft", this.#onMainPreviewDraft as EventListener);
         preview.addEventListener("cle-main-preview-save", this.#onMainPreviewSave as EventListener);
         preview.addEventListener("cle-main-preview-reload", this.#onMainPreviewReload as EventListener);
-        surface.append(preview);
+        preview.addEventListener('cle-main-preview-toggle-edit', () => this.#previeweditingSettings.toggleEditing());
+        parent.prepend(preview);
         this.#mainPreview = preview;
         return preview;
+    }
+    #editorParent(surface: HTMLElement | undefined): HTMLElement | undefined {
+        const layout = surface?.querySelector<HTMLElement>('[data-app-shell-workspace-layout]');
+        return layout?.parentElement ?? surface;
     }
     #detachMainPreview(forgetSurface = true): void {
         const preview = this.#mainPreview;
@@ -3032,6 +3060,7 @@ export class CodeCodexElement extends HTMLElement {
             this.#previewWorkspace.schedulePreview(tab);
         else
             this.#previewWorkspace.syncMainPreview();
+        if (tab.localFile && 'diskPath' in tab.localFile) this.#previeweditingSettings.startEditing(tab);
         this.#treeinteractionSettings.renderVisible();
     };
     #onMainPreviewClose = (event: CustomEvent<unknown>): void => {
@@ -3045,17 +3074,45 @@ export class CodeCodexElement extends HTMLElement {
         const detail = asRecord(event.detail);
         if (detail?.path !== this.#previeweditingSettings.drafts.path || typeof detail.text !== "string")
             return;
-        this.#previeweditingSettings.drafts.text = detail.text;
-        this.#previeweditingSettings.drafts.revision += 1;
-        this.#previeweditingSettings.syncEditModeButton();
+        this.#previeweditingSettings.updateDraft(detail.text);
     };
     #onMainPreviewSave = (event: CustomEvent<unknown>): void => {
         if (event.target !== this.#mainPreview)
             return;
         const detail = asRecord(event.detail);
-        if (detail?.path === this.#previeweditingSettings.drafts.path)
-            void this.#previeweditingSettings.saveEditing(false);
+        if (detail?.path !== this.#previeweditingSettings.drafts.path) return;
+        if (detail?.copy === true) void this.#previeweditingSettings.saveCopy();
+        else void this.#previeweditingSettings.saveEditing(false);
     };
+
+    #syncLocalFileLabel(): void {
+        const label = parameterLanguage() === 'zh' ? '打开本地文件' : 'Open local file';
+        this.#openLocalFileButton.title = `${label} (Ctrl+O)`;
+        this.#openLocalFileButton.setAttribute('aria-label', label);
+        this.#projectName.textContent = parameterLanguage() === 'zh' ? '资源管理器' : 'File Explorer';
+    }
+
+    #onOpenLocalFileKey = (event: KeyboardEvent): void => {
+        if (event.defaultPrevented || event.isComposing || event.repeat || !event.ctrlKey || event.altKey ||
+            event.shiftKey || event.key.toLowerCase() !== 'o' || !this.#homeViewActive || this.#dismissed ||
+            !this.#mainPreviewSurface?.isConnected) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void this.#openLocalFile();
+    };
+
+    async #openLocalFile(): Promise<void> {
+        if (this.#localFilePickerOpen || !this.#homeViewActive || !this.#mainPreviewSurface?.isConnected || this.#dismissed) return;
+        this.#localFilePickerOpen = true;
+        try {
+            const source = await pickLocalFile(this.#localFileInput);
+            if (source && this.#connected && !this.#dismissed) this.#previewWorkspace.openLocalFile(source);
+        } catch {
+            this.#showActionNotice(parameterLanguage() === 'zh' ? '无法打开本地文件选择器' : 'The local file picker could not be opened', 'error');
+        } finally {
+            this.#localFilePickerOpen = false;
+        }
+    }
     #onMainPreviewReload = (event: CustomEvent<unknown>): void => {
         if (event.target !== this.#mainPreview)
             return;
@@ -3063,43 +3120,6 @@ export class CodeCodexElement extends HTMLElement {
         if (detail?.path === this.#previeweditingSettings.drafts.path)
             this.#previeweditingSettings.reloadEditedFile();
     };
-    #startResize(event: PointerEvent): void {
-        if (event.button !== 0)
-            return;
-        event.preventDefault();
-        const startX = event.clientX;
-        const startWidth = this.#settings.width;
-        this.#resizeHandle.dataset.resizing = "true";
-        const cursor = document.documentElement.style.cursor;
-        const userSelect = document.documentElement.style.userSelect;
-        document.documentElement.style.cursor = "ew-resize";
-        document.documentElement.style.userSelect = "none";
-        const move = (moveEvent: PointerEvent) => {
-            this.#settings = { ...this.#settings, width: this.#clampWidth(startWidth + moveEvent.clientX - startX) };
-            this.#applySettings();
-        };
-        const finish = () => {
-            window.removeEventListener("pointermove", move);
-            window.removeEventListener("pointerup", finish);
-            window.removeEventListener("pointercancel", finish);
-            delete this.#resizeHandle.dataset.resizing;
-            document.documentElement.style.cursor = cursor;
-            document.documentElement.style.userSelect = userSelect;
-            this.#persistSettings();
-        };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", finish, { once: true });
-        window.addEventListener("pointercancel", finish, { once: true });
-    }
-    #onResizeKeyDown(event: KeyboardEvent): void {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-            return;
-        event.preventDefault();
-        const amount = event.shiftKey ? 40 : 10;
-        this.#settings = { ...this.#settings, width: this.#clampWidth(this.#settings.width + (event.key === "ArrowRight" ? amount : -amount)) };
-        this.#applySettings();
-        this.#persistSettings();
-    }
     #clampWidth(width: number): number {
         return Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, width)));
     }
@@ -3109,7 +3129,10 @@ export class CodeCodexElement extends HTMLElement {
     }
     #readEnabledPreviewers(): readonly string[] {
         try {
-            const value: unknown = JSON.parse(localStorage.getItem(PREVIEWER_SETTINGS_KEY) || "[]");
+            const saved = localStorage.getItem(PREVIEWER_SETTINGS_KEY);
+            if (saved === null)
+                return DEFAULT_FILE_PREVIEWER_IDS;
+            const value: unknown = JSON.parse(saved);
             if (!Array.isArray(value))
                 return [];
             return [...new Set(value.filter((entry): entry is string => typeof entry === "string" && PREVIEWER_IDS.has(entry)))];
@@ -3450,8 +3473,8 @@ export class CodeCodexElement extends HTMLElement {
         this.#previewMarketOpen = false;
         this.#previewMarketPopover.hidden = true;
         this.#previewMarketButton.setAttribute("aria-expanded", "false");
-        if (restoreFocus && this.#previewMarketButton.isConnected)
-            this.#previewMarketButton.focus();
+        if (restoreFocus && this.isConnected)
+            this.#diskTree.focus();
     }
     #togglePreviewer(previewer: PreviewerDefinition): void {
         const wasEnabled = this.#enabledPreviewers.has(previewer.id);

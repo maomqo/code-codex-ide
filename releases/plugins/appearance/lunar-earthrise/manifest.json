@@ -1,0 +1,18 @@
+{
+  "id": "lunar-earthrise",
+  "name": "Lunar Earthrise Background",
+  "category": "appearance",
+  "api": 1,
+  "version": "1.0.11",
+  "releaseTag": "plugin-assets-2026-12-12",
+  "capabilities": [
+    "background",
+    "preview"
+  ],
+  "asset": "CodeCodex-background-lunar-earthrise-1.0.11.js",
+  "relativePath": "CodeCodex-background-lunar-earthrise-1.0.11.js",
+  "size": 1065223,
+  "sha256": "25857278c14d37ff7c3efade909119fa88e59433d1d30374007b902fd9b1bbb8",
+  "resources": [],
+  "source": "https://github.com/Rice-dog/code-codex"
+}

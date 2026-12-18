@@ -1,0 +1,22 @@
+{
+  "id": "black-hole",
+  "name": "Black Hole Background",
+  "category": "appearance",
+  "api": 1,
+  "version": "1.0.6",
+  "releaseTag": "plugin-assets-2026-11-01",
+  "size": 74178,
+  "sha256": "ac2f4a1b14f21b2c944c1ffbcef01f63e7597cb08bc8721282ba1840f2d282e7",
+  "asset": "CodeCodex-background-black-hole-1.0.6.js",
+  "relativePath": "CodeCodex-background-black-hole-1.0.6.js",
+  "resources": [],
+  "galleryVersion": 1,
+  "defaultImageCount": 0,
+  "capabilities": [
+    "background",
+    "startup",
+    "preview"
+  ],
+  "source": "https://github.com/Rice-dog/code-codex",
+  "notices": "THIRD_PARTY_NOTICES_EN.md"
+}

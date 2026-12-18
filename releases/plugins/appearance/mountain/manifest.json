@@ -1,0 +1,22 @@
+{
+  "id": "mountain",
+  "name": "Layered Mountain Background",
+  "category": "appearance",
+  "api": 1,
+  "version": "1.0.1",
+  "releaseTag": "plugin-assets-2026-11-01",
+  "size": 55502,
+  "sha256": "0e7528c07f1d4cab39c137496d61a14a1d5f0f9cf16927afddabaff6088565bd",
+  "asset": "CodeCodex-background-mountain-1.0.1.js",
+  "relativePath": "CodeCodex-background-mountain-1.0.1.js",
+  "resources": [],
+  "galleryVersion": 1,
+  "defaultImageCount": 0,
+  "capabilities": [
+    "background",
+    "startup",
+    "preview"
+  ],
+  "source": "https://github.com/Rice-dog/code-codex",
+  "notices": "THIRD_PARTY_NOTICES_EN.md"
+}

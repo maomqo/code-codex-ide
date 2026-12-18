@@ -1,0 +1,22 @@
+{
+  "id": "cloud-train",
+  "name": "Cloud Train Background",
+  "category": "appearance",
+  "api": 1,
+  "version": "1.0.1",
+  "releaseTag": "plugin-assets-2026-11-01",
+  "size": 66219,
+  "sha256": "9ea2d81c62e5eb593b8070a96c852332817b2c62df2f45517a4140916b875137",
+  "asset": "CodeCodex-background-cloud-train-1.0.1.js",
+  "relativePath": "CodeCodex-background-cloud-train-1.0.1.js",
+  "resources": [],
+  "galleryVersion": 1,
+  "defaultImageCount": 0,
+  "capabilities": [
+    "background",
+    "startup",
+    "preview"
+  ],
+  "source": "https://github.com/Rice-dog/code-codex",
+  "notices": "THIRD_PARTY_NOTICES_EN.md"
+}

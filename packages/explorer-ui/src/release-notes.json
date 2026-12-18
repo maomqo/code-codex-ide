@@ -1,0 +1,13 @@
+{
+  "version": "0.7.26",
+  "previousVersion": "0.7.23",
+  "newPluginIds": [],
+  "zh-CN": [
+    ["优化 Windows 热更新", "优先在发起更新的窗口加载新版。版本弹窗分别显示安装进度和运行结果，只有新版界面就绪后才确认更新完成。"],
+    ["开机自启统一控制", "开启后，登录 Windows 时由 Code-Codex 启动 Codex，避免重复启动。关闭后，两边都不再随登录启动。"]
+  ],
+  "en": [
+    ["Improved Windows live updates", "Updates target the initiating window. The version dialog distinguishes installed files from a confirmed update in the running app."],
+    ["One switch for login startup", "When enabled, Code-Codex starts Codex at Windows sign-in without a second launch. Turn it off to disable login startup for both apps."]
+  ]
+}

@@ -1,4 +1,4 @@
-import { getFileIcon, type FileIconCategory } from "./icons";
+import { getFileIcon, type FileIconCategory, type FileIconDescriptor } from "./icons";
 
 const common = `viewBox="0 0 16 16" aria-hidden="true" focusable="false"`;
 const symbol = (paths: string): string =>
@@ -16,8 +16,8 @@ export const paneIcons = {
   minimap: symbol('<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M10 3v10m-5.6-7.4h3m-3 2.5h3m-3 2.5h2"/>'),
 };
 
-export function paneFileIcon(name: string): string {
-  const { category, kind } = getFileIcon(name);
+export function paneFileIcon(file: string | FileIconDescriptor): string {
+  const { category, kind } = typeof file === 'string' ? getFileIcon(file) : file;
   const document = '<path d="M9 1.6H4.4A1.4 1.4 0 0 0 3 3v10a1.4 1.4 0 0 0 1.4 1.4h7.2A1.4 1.4 0 0 0 13 13V5.6L9 1.6ZM9 2v2.3a1.3 1.3 0 0 0 1.3 1.3h2.3"/>';
   const marks: Partial<Record<FileIconCategory, string>> = {
     code: '<path d="m6.7 8-1.6 1.6 1.6 1.6m2.6-3.2 1.6 1.6-1.6 1.6"/>',

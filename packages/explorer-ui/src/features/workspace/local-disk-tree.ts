@@ -1,4 +1,5 @@
 import { paneFileIcon, paneIcons } from '../../pane-icons';
+import { getFileIcon } from '../../icons';
 import { parameterLanguage } from '../../i18n';
 import { callLocalDisk, type DiskEntry } from '../preview/local-disk';
 
@@ -148,7 +149,11 @@ export class LocalDiskTree {
       button.dataset.diskPath = entry.path;
       button.dataset.diskEntry = entry.path;
       button.title = entry.path;
-      button.append(this.icon(paneFileIcon(entry.name)), name);
+      const file = getFileIcon(entry.name);
+      const icon = this.icon(paneFileIcon(file));
+      icon.dataset.fileKind = file.kind;
+      icon.dataset.fileCategory = file.category;
+      button.append(icon, name);
       button.addEventListener('click', () => {
         const folder = button.closest('details');
         if (folder) this.select(folder);
@@ -161,7 +166,10 @@ export class LocalDiskTree {
     label.className = 'disk-tree-row';
     label.dataset.diskEntry = entry.path;
     label.title = entry.path;
-    label.append(this.icon(/^[a-z]:\\$/i.test(entry.path) ? paneIcons.drive : paneIcons.folder), name);
+    const drive = /^[a-z]:\\$/i.test(entry.path);
+    const icon = this.icon(drive ? paneIcons.drive : paneIcons.folder);
+    if (!drive) icon.classList.add('disk-folder-icon');
+    label.append(icon, name);
     const children = document.createElement('div');
     children.className = 'disk-tree-children';
     children.dataset.diskFolder = entry.path;

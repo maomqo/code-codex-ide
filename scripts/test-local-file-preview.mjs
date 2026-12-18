@@ -98,6 +98,9 @@ try {
   await browser.ev("[...explorer().querySelectorAll('summary')].find(row => row.dataset.diskEntry === diskProject).click()");
   assert.equal(await browser.ev("explorer().querySelector('.disk-address').title === diskProject"), true);
   await browser.wait("explorer().querySelector('.disk-file')", 'disk files');
+  const iconColors = await browser.ev("(() => { const root = explorer(); const color = selector => getComputedStyle(root.querySelector(selector)).color; return [color('.disk-root-label .disk-tree-icon'), color('.disk-tree > details > div > details > summary .disk-tree-icon'), color('.disk-folder-icon'), color('[data-file-kind=python]'), color('[data-file-kind=markdown]')]; })()");
+  assert.equal(iconColors[0], iconColors[1]);
+  assert.equal(new Set(iconColors).size, 4);
   await browser.ev("[...explorer().querySelectorAll('.disk-address-crumb')].find(crumb => crumb.title === diskFolder).click()");
   assert.equal(await browser.ev("explorer().querySelector('.disk-address').title === diskFolder"), true);
   await browser.ev("[...explorer().querySelectorAll('.disk-file')].find(el => el.textContent.includes('autosave.py')).click()");

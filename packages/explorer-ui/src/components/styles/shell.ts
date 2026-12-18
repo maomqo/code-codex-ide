@@ -101,6 +101,16 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
   .disk-tree-children { padding-inline-start: 11px; }
   .disk-tree-icon { display: inline-flex; width: 15px; height: 15px; flex: 0 0 15px; color: var(--cle-muted); }
   .disk-tree-icon svg { width: 100%; height: 100%; }
+  .disk-folder-icon { color: #c58b0b; }
+  .disk-folder-icon svg { fill: #ffd256; }
+  .disk-tree-icon[data-file-kind] { color: #8399b8; }
+  .disk-tree-icon:is([data-file-category="code"], [data-file-category="document"]) { color: #2888ef; }
+  .disk-tree-icon:is([data-file-category="web"], [data-file-category="archive"], [data-file-category="version-control"]) { color: #ed7438; }
+  .disk-tree-icon:is([data-file-category="data"], [data-file-category="config"], [data-file-kind="javascript"]) { color: #c89008; }
+  .disk-tree-icon:is([data-file-category="media"], [data-file-kind="csharp"]) { color: #9663ed; }
+  .disk-tree-icon:is([data-file-category="database"], [data-file-kind="markdown"]) { color: #0899af; }
+  .disk-tree-icon:is([data-file-category="terminal"], [data-file-kind="spreadsheet"], [data-file-kind="csv"], [data-file-kind="tsv"]) { color: #19a35b; }
+  .disk-tree-icon[data-file-kind="pdf"] { color: #ee535f; }
   .disk-tree-message { padding: 4px 8px 4px 18px; color: var(--cle-muted); }
   .masthead[data-drop-target="true"] {
     box-shadow: inset 0 0 0 2px var(--cle-focus);

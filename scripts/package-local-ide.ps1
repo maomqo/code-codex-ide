@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateRange(1,999)][int]$Revision = 1)
+param([ValidateRange(1,999)][int]$Revision = 17)
 
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path $PSScriptRoot -Parent
@@ -47,6 +47,27 @@ function Build-Executable([string]$Source, [string]$Destination) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile $Source" }
 }
 
+function Build-NativeLauncher([string]$Destination) {
+    $manifest = Join-Path $Repo 'Cargo.toml'
+    $previousFlags = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
+    if ($previousFlags -notmatch '(?i)(^|\s)target-feature=(?:[^\s]*,)?\+crt-static(?:,|\s|$)') {
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "$previousFlags -C target-feature=+crt-static".Trim()
+    }
+    try {
+        $messages = & cargo build --manifest-path $manifest --release --locked --package code-codex --bin code-codex --message-format=json-render-diagnostics
+        if ($LASTEXITCODE -ne 0) { throw 'Building the native IDE launcher failed.' }
+    } finally {
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $previousFlags
+    }
+    $artifact = $messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+        $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'code-codex' -and $_.executable
+    } | Select-Object -Last 1
+    if (!$artifact -or !(Test-Path -LiteralPath $artifact.executable -PathType Leaf)) {
+        throw 'Cargo did not report the compiled Code-Codex launcher.'
+    }
+    Copy-Item -LiteralPath $artifact.executable -Destination $Destination
+}
+
 New-Item -ItemType Directory -Path $App,$Cache -Force | Out-Null
 try {
     if (!(Test-Path -LiteralPath (Join-Path $Ui 'node_modules\esbuild'))) {
@@ -56,12 +77,12 @@ try {
 
     & node (Join-Path $Ui 'scripts\build-local-ide.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Building the IDE renderer failed.' }
+    & node (Join-Path $PSScriptRoot 'build-host-update-probes.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'Building the host diagnostic probes failed.' }
+    Build-NativeLauncher (Join-Path $App 'code-codex.exe')
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $launcherZip = Get-VerifiedArchive "https://github.com/Rice-dog/code-codex/releases/download/v$Upstream/CodeCodex-$Upstream-x64.zip" '5bbc840e279f73799293da501595dc6e4718f1d14bd7260d85d12afcd7972951'
     $nodeZip = Get-VerifiedArchive "https://nodejs.org/dist/$NodeVersion/node-$NodeVersion-win-x64.zip" '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
-    Copy-ArchiveEntry $launcherZip "CodeCodex-$Upstream-x64/code-codex.exe" (Join-Path $App 'code-codex.exe')
-    Copy-ArchiveEntry $launcherZip "CodeCodex-$Upstream-x64/THIRD_PARTY_LICENSES.txt" (Join-Path $Stage 'THIRD_PARTY_LICENSES.txt')
     Copy-ArchiveEntry $nodeZip "node-$NodeVersion-win-x64/node.exe" (Join-Path $App 'node.exe')
     Copy-ArchiveEntry $nodeZip "node-$NodeVersion-win-x64/LICENSE" (Join-Path $Stage 'NODE-LICENSE.txt')
     Build-Executable (Join-Path $PSScriptRoot 'LocalIdeEntry.cs') (Join-Path $App 'Code-Codex-IDE.exe')
@@ -73,7 +94,7 @@ try {
     foreach ($name in @('Install-CodeCodex-IDE.cmd','Uninstall-CodeCodex-IDE.cmd','Setup-LocalIde.ps1')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Stage
     }
-    foreach ($name in @('LICENSE','THIRD_PARTY_NOTICES_EN.md','THIRD_PARTY_NOTICES_ZH_CN.md')) {
+    foreach ($name in @('LICENSE','THIRD_PARTY_LICENSES.txt','THIRD_PARTY_NOTICES_EN.md','THIRD_PARTY_NOTICES_ZH_CN.md')) {
         Copy-Item -LiteralPath (Join-Path $Repo $name) -Destination $Stage
     }
     Copy-Item -LiteralPath (Join-Path $Repo 'docs\local-ide-release.md') -Destination (Join-Path $Stage 'README.md')

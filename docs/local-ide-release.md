@@ -31,8 +31,16 @@
 
 运行安装包或安装目录（%LOCALAPPDATA%\Programs\Code-Codex-IDE）中的 **Uninstall-CodeCodex-IDE.cmd**，恢复原 Codex++ 快捷方式。若 Codex 正在使用程序文件，关闭 Codex 后再运行一次即可移除程序文件。
 
+## 0.7.26-local-ide.17 修复
+
+微软商店版 Codex 安装在非系统盘时，Windows 可能用系统盘下的 `WindowsApps` 别名报告运行中进程的路径。旧启动器将这个路径与包的实际路径直接比较，把同一个程序判为不同的程序，并以 `CC-START-PROCESS-009` 拒绝连接。此时 IDE 菜单可能仍可见，但语言保存、预览插件加载等依赖后台连接的功能会失败。
+
+启动器现在解析 Windows 报告的路径，并继续按官方安装路径校验进程。回归测试同时覆盖指向同一文件的目录别名和位于其他位置的同名程序。修复版已在跨盘安装的 Codex 窗口中验证语言切换及简中保存，以及 DOCX 和 PDF 预览。
+
+此前打包脚本固定使用上游 Release 中已编译的启动器，所以仅修改本仓库的 Rust 源码，生成的 ZIP 仍会包含旧行为。现在打包脚本会从本仓库的源码编译启动器，并使用已锁定的插件目录。
+
 ## 从源码打包
 
-在 Windows x64 上，用 PowerShell 运行 **.\scripts\package-local-ide.ps1**。构建机需要 Node.js 22 或更新版本。.NET Framework 编译器用于生成 Windows 启动器和右键菜单程序。脚本使用已校验的上游 Code-Codex 启动器和官方 Node.js 运行时，产物位于 **artifacts/**。
+在 Windows x64 上，用 PowerShell 运行 `.\scripts\package-local-ide.ps1 -Revision 17`。构建机需要 Node.js 22 或更新版本、Rust stable 和对应的 Windows x64 链接工具。使用 Rust MSVC 工具链时，需要 Visual Studio C++ Build Tools 和 Windows SDK。.NET Framework 编译器用于生成桌面启动入口和右键菜单程序。脚本会校验内置的官方 Node.js 运行时，并将 ZIP 和 SHA-256 文件写入 `artifacts/`。
 
 发布到 GitHub Release 时上传 ZIP 和同名 SHA-256 文件。此发行包基于上游 Code-Codex 0.7.26，包含四栏 IDE、本地盘符、文件预览编辑和 Windows 启动集成。上游许可证和第三方声明随包附带。

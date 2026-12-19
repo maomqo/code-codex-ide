@@ -1659,8 +1659,8 @@ impl AttachedProcess {
             for _ in 0..64 {
                 if !visited.insert(current) { break; }
                 let Some(process) = processes.get(&current) else { break; };
-                if process.executable_path.as_deref().is_some_and(|p|
-                    p.eq_ignore_ascii_case(&official.to_string_lossy())) {
+                if process.executable_path.as_deref().is_some_and(|path|
+                    matches_official_executable(path, &official)) {
                     owners.insert(process.process_id); break;
                 }
                 current = process.parent_process_id;
@@ -2076,7 +2076,7 @@ fn snapshot_observation(
                 process
                     .executable_path
                     .as_deref()
-                    .is_some_and(|path| path.eq_ignore_ascii_case(&official.to_string_lossy()))
+                    .is_some_and(|path| matches_official_executable(path, official))
             });
             chain.push(format!(
                 "pid={current}(parent={},path_available={path_available},path_location={},official_path_match={path_matches},parent_newer_than_child={created_after_child})",
@@ -2148,12 +2148,24 @@ fn safe_windowsapps_component(path: &Path, package: bool) -> String {
     .to_owned()
 }
 
+fn matches_official_executable(reported: &str, official: &Path) -> bool {
+    let official = official.to_string_lossy().to_lowercase();
+    if reported.to_lowercase() == official {
+        return true;
+    }
+    let reported = Path::new(reported);
+    // CIM can report the WindowsApps alias on the system drive for a package
+    // installed on another volume. Compare the final path to the trusted path.
+    reported.is_absolute()
+        && dunce::canonicalize(reported)
+            .is_ok_and(|path| path.to_string_lossy().to_lowercase() == official)
+}
+
 fn process_chain_contains_executable(
     pid: u32,
     official_executable: &Path,
     processes: &HashMap<u32, &ProcessRecord>,
 ) -> bool {
-    let official = official_executable.to_string_lossy().to_lowercase();
     let mut current = pid;
     let mut visited = HashSet::new();
     let mut child_creation = None;
@@ -2170,7 +2182,7 @@ fn process_chain_contains_executable(
         if process
             .executable_path
             .as_deref()
-            .is_some_and(|path| path.to_lowercase() == official)
+            .is_some_and(|path| matches_official_executable(path, official_executable))
         {
             return true;
         }
@@ -2446,6 +2458,34 @@ mod tests {
         assert!(
             verify_snapshot_executable(&snapshot, Path::new(r"C:\Official\Codex.exe")).is_err()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn attached_listener_accepts_an_alias_to_the_official_executable() {
+        let temp = tempfile::tempdir().expect("temporary package directory");
+        let installed = temp.path().join("installed");
+        std::fs::create_dir(&installed).expect("package directory");
+        let official = installed.join("ChatGPT.exe");
+        std::fs::write(&official, b"official fixture").expect("official executable fixture");
+        let official = dunce::canonicalize(&official).expect("resolve package executable");
+        let alias = temp.path().join("WindowsApps");
+        junction::create(&installed, &alias).expect("WindowsApps directory alias");
+        let mut snapshot = OwnershipSnapshot {
+            listeners: vec![30],
+            processes: vec![ProcessRecord {
+                process_id: 30,
+                parent_process_id: 0,
+                creation_unix_millis: 0,
+                executable_path: Some(alias.join("ChatGPT.exe").to_string_lossy().into_owned()),
+            }],
+        };
+        assert!(verify_snapshot_executable(&snapshot, &official).is_ok());
+        let other = temp.path().join("ChatGPT.exe");
+        std::fs::write(&other, b"other fixture").expect("other executable fixture");
+        snapshot.processes[0].executable_path = Some(other.to_string_lossy().into_owned());
+        assert!(verify_snapshot_executable(&snapshot, &official).is_err());
+        junction::delete(&alias).expect("remove fixture alias");
     }
 
     #[test]

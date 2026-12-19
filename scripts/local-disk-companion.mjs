@@ -1,47 +1,70 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { open, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { open, readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, win32 } from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 const port = Number(process.argv[2]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Expected the active Codex loopback port.');
 const owner = process.argv[3] === undefined ? undefined : Number(process.argv[3]);
 if (owner !== undefined && (!Number.isSafeInteger(owner) || owner <= 0)) throw new Error('Expected the Codex process ID.');
+const codexVersion = process.argv[4];
+const earlyExplorer = owner && /^\d+(?:\.\d+){2,3}$/.test(codexVersion ?? '')
+  ? await readFile(join(import.meta.dirname, 'explorer.js'), 'utf8').catch(() => undefined)
+  : undefined;
 const run = promisify(execFile);
 const binding = '__codeCodexLocalDiskV1';
 const replyEvent = 'code-codex:local-disk-reply';
 const textLimit = 64 * 1024;
 const connections = new Map();
-let menuOpen = false;
+let menuWorker;
+let pendingMenu;
 
-async function showContextMenu(path, args) {
-  if (menuOpen) return false;
-  menuOpen = true;
-  try {
-    return await new Promise((resolve, reject) => {
-      const child = spawn(join(import.meta.dirname, 'Code-Codex-ShellMenu.exe'), [], {
-        windowsHide: true,
-        stdio: ['ignore', 'ignore', 'pipe'],
-        env: {
-          ...process.env,
-          CODE_CODEX_CONTEXT_PATH: path,
-          CODE_CODEX_CONTEXT_BACKGROUND: String(args.background === true),
-          CODE_CODEX_CONTEXT_EXTENDED: String(args.extended === true),
-          CODE_CODEX_CONTEXT_LANG: args.language === 'zh' ? 'zh' : 'en',
-        },
-      });
-      let error = '';
-      child.stderr.on('data', chunk => { error = (error + chunk.toString()).slice(0, 2048); });
-      child.once('error', reject);
-      child.once('close', code => {
-        if (code === 0 || code === 1) resolve(code === 1);
-        else reject(new Error(error.trim() || 'Windows could not show the file menu.'));
-      });
-    });
-  } finally {
-    menuOpen = false;
-  }
+function startMenuWorker() {
+  const child = spawn(join(import.meta.dirname, 'Code-Codex-ShellMenu.exe'), ['--worker'], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  menuWorker = child;
+  const finish = error => {
+    if (menuWorker === child) menuWorker = undefined;
+    if (pendingMenu?.child === child) pendingMenu.finish(error);
+  };
+  child.once('error', finish);
+  child.once('close', () => finish(new Error('Windows closed the file menu service.')));
+  child.stdin.on('error', finish);
+  const output = createInterface({ input: child.stdout });
+  output.on('line', line => {
+    if (pendingMenu?.child !== child) return;
+    if (line === '0' || line === '1') pendingMenu.finish(undefined, line === '1');
+    else if (line.startsWith('error:')) {
+      const error = Buffer.from(line.slice(6), 'base64').toString('utf8');
+      pendingMenu.finish(new Error(error || 'Windows could not show the file menu.'));
+    }
+  });
+  return child;
+}
+
+function showContextMenu(path, args) {
+  if (pendingMenu) return false;
+  const child = menuWorker ?? startMenuWorker();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingMenu.finish(new Error('Windows did not respond to the file menu request.'));
+      if (menuWorker === child) menuWorker = undefined;
+      child.kill();
+    }, 295_000);
+    pendingMenu = { child, finish: (error, selected) => {
+      clearTimeout(timer);
+      pendingMenu = undefined;
+      if (error) reject(error);
+      else resolve(selected);
+    } };
+    const request = [Buffer.from(path, 'utf8').toString('base64'), args.background === true ? 1 : 0,
+      args.extended === true ? 1 : 0, args.language === 'zh' ? 'zh' : 'en', owner ?? 0];
+    child.stdin.write(request.join('\t') + '\n');
+  });
 }
 
 function diskPath(value) {
@@ -87,6 +110,17 @@ async function dispatch(method, args) {
     const powershell = join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
     const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.DriveInfo]::GetDrives().Name'], { timeout: 7000, windowsHide: true });
     return [...new Set(stdout.split(/\r?\n/).filter(path => /^[a-z]:\\$/i.test(path)))].sort();
+  }
+  if (method === 'resolve') {
+    let value = args.path;
+    if (typeof value !== 'string' || value.length > 32000) throw new Error('Expected a local disk path.');
+    if (/^[a-z]:$/i.test(value)) value += '\\';
+    if (args.base && !/^(?:[a-z]:|[\\/])/i.test(value)) value = win32.join(diskPath(args.base), value);
+    const path = diskPath(value).replace(/\\+$/, '');
+    const target = path.length === 2 ? path + '\\' : path;
+    const info = await stat(target);
+    if (!info.isDirectory() && !info.isFile()) throw new Error('Expected a file or folder.');
+    return { path: target, name: win32.basename(target) || target, directory: info.isDirectory() };
   }
   const path = diskPath(args.path);
   if (method === 'contextMenu') return showContextMenu(path, args);
@@ -147,30 +181,66 @@ function connect(page) {
   let mainFrame;
   let pending = 0;
   const contexts = new Set();
+  const awaitingFrame = new Map();
+  let bindingReady = false;
+  let bindingQuery;
   const native = (method, params = {}) => {
     const id = ++commandId;
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id, method, params }));
     return id;
   };
   let frameQuery;
+  const mountEarly = contextId => {
+    if (!earlyExplorer || !bindingReady) return;
+    // The launcher will replace this tokenless startup with the verified bridge.
+    const bootstrap = JSON.stringify({ codexVersion, earlyLocalIde: true });
+    native('Runtime.evaluate', { contextId, expression: `(() => {
+      if (window.__codeCodexRuntimeOwner || window.__CODE_CODEX_BOOTSTRAP__ ||
+          window[Symbol.for('code-codex:application-startup:v1')]) return;
+      window.__CODE_CODEX_BOOTSTRAP__ = ${bootstrap};
+      ${earlyExplorer}
+    })()` });
+  };
+  const registerContext = (id, frameId) => {
+    if (frameId !== mainFrame) return;
+    contexts.add(id);
+    mountEarly(id);
+  };
   socket.addEventListener('open', () => {
     native('Page.enable');
     frameQuery = native('Page.getFrameTree');
     native('Runtime.enable');
-    native('Runtime.addBinding', { name: binding });
+    bindingQuery = native('Runtime.addBinding', { name: binding });
   });
   socket.addEventListener('close', () => connections.delete(page.id));
   socket.addEventListener('error', () => socket.close());
   socket.addEventListener('message', async event => {
     const message = JSON.parse(event.data);
-    if (message.id === frameQuery) mainFrame = message.result?.frameTree?.frame?.id;
+    if (message.id === frameQuery) {
+      mainFrame = message.result?.frameTree?.frame?.id;
+      for (const [id, frameId] of awaitingFrame) registerContext(id, frameId);
+      awaitingFrame.clear();
+    }
+    if (message.id === bindingQuery && !message.error) {
+      bindingReady = true;
+      for (const contextId of contexts) mountEarly(contextId);
+    }
     const params = message.params;
     if (message.method === 'Runtime.executionContextCreated') {
       const context = params.context;
-      if (context.auxData?.isDefault && context.auxData.frameId === mainFrame && context.origin === 'app://-') contexts.add(context.id);
+      if (context.auxData?.isDefault && context.auxData.frameId && context.origin === 'app://-') {
+        if (mainFrame) registerContext(context.id, context.auxData.frameId);
+        else awaitingFrame.set(context.id, context.auxData.frameId);
+      }
     }
-    if (message.method === 'Runtime.executionContextsCleared') contexts.clear();
-    if (message.method === 'Runtime.executionContextDestroyed') contexts.delete(params.executionContextId);
+    if (message.method === 'Runtime.executionContextsCleared') {
+      contexts.clear();
+      awaitingFrame.clear();
+    }
+    if (message.method === 'Runtime.executionContextDestroyed') {
+      contexts.delete(params.executionContextId);
+      awaitingFrame.delete(params.executionContextId);
+    }
     if (message.method !== 'Runtime.bindingCalled' || params.name !== binding || !contexts.has(params.executionContextId)) return;
     if (params.payload.length > 100000) return;
     let request;
@@ -194,6 +264,8 @@ function connect(page) {
   });
 }
 
+startMenuWorker();
+const rendererStartupDeadline = Date.now() + 10_000;
 let misses = 0;
 while (misses < 5) {
   if (owner !== undefined) {
@@ -209,6 +281,8 @@ while (misses < 5) {
     }
     misses = 0;
   } catch { misses++; }
-  await new Promise(resolve => setTimeout(resolve, 1500));
+  const waitingForRenderer = !connections.size && Date.now() < rendererStartupDeadline;
+  await new Promise(resolve => setTimeout(resolve, waitingForRenderer ? 250 : 1500));
 }
 for (const socket of connections.values()) socket.close();
+menuWorker?.kill();

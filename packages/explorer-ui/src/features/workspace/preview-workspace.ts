@@ -14,6 +14,7 @@ import { TabStore } from "../preview/tab-store";
 import { readLocalFile } from '../preview/local-file';
 import { callLocalDisk } from '../preview/local-disk';
 import { diskLineChanges } from '../preview/disk-line-changes';
+import { verifiedTurnChanges, type TurnChangeRange } from '../preview/conversation-changes';
 import { previewText } from '../preview/responses';
 export interface PreviewWorkspaceControllerPorts {
  readonly element:HTMLElement;
@@ -51,20 +52,24 @@ export class PreviewWorkspaceController {
  const tab:PreviewTab={path:saved.path,name:saved.name,view:saved.view,...(saved.localFile ? {localFile:saved.localFile} : {}),instanceId:this.tabStore.nextInstanceId(),revision:1,timer:undefined,modifiedDuringSave:false,dirty:false};this.tabStore.append(tab);return tab;
  }
 
-  openLocalFile(source: LocalFileSource, line?: number): void {
-    const existing = 'diskPath' in source ? this.previewTabs.find(tab => tab.localFile && 'diskPath' in tab.localFile &&
-      tab.localFile.diskPath.replaceAll('/', '\\').toLowerCase() === source.diskPath.replaceAll('/', '\\').toLowerCase()) : undefined;
+  openLocalFile(source: LocalFileSource, line?: number, turnRanges?: readonly TurnChangeRange[]): void {
+    const existing = 'diskPath' in source ? this.diskTab(source.diskPath) : undefined;
     if (existing?.path === this.activePreviewPath) {
-      if (line !== undefined) {
-        existing.requestedLine = line;
+      if (turnRanges) {
+        this.applyTurnRanges(existing, turnRanges);
+        this.syncMainPreview();
+      }
+      if (line !== undefined || turnRanges) {
+        existing.requestedLine = line ?? this.firstTurnLine(existing);
         this.revealRequestedLine(existing);
       }
       return;
     }
     if (!this.host.ensureMainPreview() || !this.host.switchEditing()) return;
     if (existing) {
+      if (turnRanges) this.applyTurnRanges(existing, turnRanges);
       this.activePreviewPath = existing.path;
-      if (line !== undefined) existing.requestedLine = line;
+      if (line !== undefined || turnRanges) existing.requestedLine = line ?? this.firstTurnLine(existing);
       if (existing.view.kind === 'error' || existing.view.kind === 'loading') this.schedulePreview(existing, 0);
       else {
         this.host.startEditing?.(existing);
@@ -79,6 +84,7 @@ export class PreviewWorkspaceController {
     const tab: PreviewTab = {
       instanceId, path, name: source.name, localFile: source, revision: 0, timer: undefined,
       dirty: false, modifiedDuringSave: false, view: { kind: 'loading', path, name: source.name },
+      ...(turnRanges ? { turnChangeRanges: turnRanges } : {}),
       ...(line === undefined ? {} : { requestedLine: line }),
     };
     this.tabStore.append(tab);
@@ -86,6 +92,25 @@ export class PreviewWorkspaceController {
     this.schedulePreview(tab, 0);
     this.host.renderVisible();
     if (this.host.element.dataset.placement === 'drawer' && !this.host.settings.collapsed) this.host.collapse(true);
+  }
+
+  private diskTab(path: string): PreviewTab | undefined {
+    const normalized = path.replaceAll('/', '\\').toLowerCase();
+    return this.previewTabs.find(tab => tab.localFile && 'diskPath' in tab.localFile &&
+      tab.localFile.diskPath.replaceAll('/', '\\').toLowerCase() === normalized);
+  }
+
+  private applyTurnRanges(tab: PreviewTab, ranges: readonly TurnChangeRange[]): void {
+    tab.turnChangeRanges = ranges;
+    if (tab.view.kind === 'text') tab.view = this.withTurnChanges(tab.view, ranges);
+  }
+
+  private withTurnChanges(view: Extract<MainPreviewFileView, { kind: 'text' }>, ranges: readonly TurnChangeRange[]): typeof view {
+    return { ...view, turnReview: true, diskChanges: verifiedTurnChanges(ranges, view.text) };
+  }
+
+  private firstTurnLine(tab: PreviewTab): number | undefined {
+    return tab.view.kind === 'text' && tab.view.turnReview ? tab.view.diskChanges?.[0]?.line : undefined;
   }
 
   async openGitDiff(hash: string,path: string): Promise<void> {
@@ -253,6 +278,7 @@ schedulePreview(tab: PreviewTab, delay = PREVIEW_SELECTION_DELAY_MS): void {
             if (!this.previewTabs.includes(tab) || tab.revision !== revision) return;
             if (info) tab.diskStamp = info.stamp;
             tab.view = this.localPreviewView(tab, preview);
+            tab.requestedLine ??= this.firstTurnLine(tab);
         } catch (error) {
             if (!this.previewTabs.includes(tab) || tab.revision !== revision) return;
             const message = error instanceof Error ? error.message : 'This local file could not be read.';
@@ -315,6 +341,7 @@ schedulePreview(tab: PreviewTab, delay = PREVIEW_SELECTION_DELAY_MS): void {
 
     private localPreviewView(tab: PreviewTab, preview: NormalizedPreview): MainPreviewFileView {
         const view = this.previewView(tab, preview);
+        if (tab.turnChangeRanges && view.kind === 'text') return this.withTurnChanges(view, tab.turnChangeRanges);
         if (tab.diskChangeBase === undefined || preview.kind !== 'text' || preview.truncated ||
             (view.kind !== 'text' && view.kind !== 'empty')) return view;
         return { ...view, diskChanges: diskLineChanges(tab.diskChangeBase, preview.text) };

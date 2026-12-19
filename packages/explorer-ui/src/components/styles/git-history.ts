@@ -1567,7 +1567,6 @@ export const style6 = String.raw`  .git-history-extension .preview-extension-ico
     from { opacity: 0; transform: translateX(-3px); }
     to { opacity: 1; transform: translateX(0); }
   }
-  @keyframes cle-bus { from { opacity: .35; } to { opacity: .9; } }
 
   @media (max-width: 820px) {
     :host {
@@ -1604,13 +1603,11 @@ export const style6 = String.raw`  .git-history-extension .preview-extension-ico
 
   @media (prefers-reduced-motion: reduce) {
     :host,
-    :host([data-busy="true"]) .activity-bus,
     .preview-market-popover,
     .update-popover,
     .git-history-panel,
     .particle-settings-panel,
     .status-code[data-update-state="checking"]::after { animation: none !important; }
-    .activity-bus,
     .twisty svg,
   }
 

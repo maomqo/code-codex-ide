@@ -1,6 +1,6 @@
 import { SYNTAX_TOKEN_KINDS, type SyntaxHighlight, type SyntaxTokenKind } from "./syntax-highlight";
 import { runtimeEvent } from "./runtime-events";
-import { attachVerticalScrollbar, SCROLLBAR_HIT_SIZE, thinScrollbarStyles } from './components/scroll-activity';
+import { attachVerticalScrollbar, SCROLLBAR_HIDE_DELAY, SCROLLBAR_HIT_SIZE, thinScrollbarStyles } from './components/scroll-activity';
 
 export const CODE_MINIMAP_PREFERENCE = "code-codex:code-minimap:v1";
 
@@ -36,7 +36,7 @@ export const codeMinimapStyles = `
     border-radius: 999px;
     background-color: transparent;
   }
-  .code-horizontal-scrollbar:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+  .code-horizontal-scrollbar:is(:hover, :active, :focus-visible, [data-code-codex-scrolling-x])::-webkit-slider-thumb {
     background-color: var(--code-codex-scroll-thumb, #9d9d9d);
   }
   .code-minimap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--cle-main-bg); touch-action: none; cursor: pointer; color: var(--cle-main-text); }
@@ -47,11 +47,6 @@ export const codeMinimapStyles = `
   .code-minimap:focus-visible { outline: 2px solid var(--cle-main-focus); outline-offset: -2px; }
   .code-minimap-colors { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; }
   .code-surface:not([data-minimap-hidden]) .code-editor:focus-visible { box-shadow: inset 0 2px 0 var(--cle-main-line), inset 0 -2px 0 var(--cle-main-line); }
-  .minimap-toggle { flex: 0 0 auto; display: grid; place-items: center; width: 25px; height: 25px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--cle-main-faint); cursor: pointer; }
-  .minimap-toggle[aria-pressed="true"] { color: var(--cle-main-text); background: var(--cle-main-hover); }
-  .minimap-toggle:hover { color: var(--cle-main-text); background: var(--cle-main-hover); }
-  .minimap-toggle:focus-visible { outline: 2px solid var(--cle-main-focus); outline-offset: 1px; }
-  .minimap-toggle svg { width: 16px; height: 16px; }
   @media (forced-colors: active) { .code-minimap { border-color: GrayText; } .code-minimap-slider { border: 2px solid Highlight; background: transparent !important; } }
 `;
 
@@ -85,6 +80,8 @@ export class CodeMinimap {
   private sliderHeight = 0;
   private hovered = false;
   private activityTimer = 0;
+  private horizontalActivityTimer = 0;
+  private lastScrollLeft = 0;
   private lastScrollTop = 0;
   private drag: { id: number; y: number; scroll: number } | null = null;
 
@@ -140,12 +137,21 @@ export class CodeMinimap {
       scroller.scrollLeft = this.horizontalScrollbar.valueAsNumber;
     }, options);
     this.lastScrollTop = scroller.scrollTop;
+    this.lastScrollLeft = scroller.scrollLeft;
     scroller.addEventListener("scroll", () => {
       if (this.lastScrollTop !== scroller.scrollTop) {
         this.showScrollActivity();
         this.verticalScrollbar.reveal();
       }
+      if (this.lastScrollLeft !== scroller.scrollLeft) {
+        this.horizontalScrollbar.setAttribute('data-code-codex-scrolling-x', '');
+        this.win.clearTimeout(this.horizontalActivityTimer);
+        this.horizontalActivityTimer = this.win.setTimeout(() => {
+          this.horizontalScrollbar.removeAttribute('data-code-codex-scrolling-x');
+        }, SCROLLBAR_HIDE_DELAY);
+      }
       this.lastScrollTop = scroller.scrollTop;
+      this.lastScrollLeft = scroller.scrollLeft;
       this.syncScrollbar(); this.schedule();
     }, { ...options, passive: true });
     this.scrollbar.addEventListener("scroll", () => {
@@ -362,6 +368,7 @@ export class CodeMinimap {
     this.disposed = true; this.endDrag(); this.resetViewportVisibility();
     runtimeEvent("code-minimap", "controller", "disposed", { lineCount: this.rows.length });
     this.win.cancelAnimationFrame(this.frame); this.frame = 0;
+    this.win.clearTimeout(this.horizontalActivityTimer);
     this.abort.abort(); this.resize.disconnect(); this.theme.disconnect();
     this.verticalScrollbar.dispose();
     this.scroller.classList.remove("code-source-scroller");

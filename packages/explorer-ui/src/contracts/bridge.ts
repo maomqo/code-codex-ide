@@ -111,6 +111,7 @@ export interface BootstrapConfig {
   manualWorkspace?: boolean;
   startupSplashActive?: boolean;
   centralizedStorage?: boolean;
+  earlyLocalIde?: boolean;
 }
 
 export interface ObjectBridge {

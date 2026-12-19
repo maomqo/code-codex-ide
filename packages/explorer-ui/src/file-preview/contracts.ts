@@ -266,6 +266,7 @@ export interface MainPreviewTextView extends MainPreviewFileBase {
   readonly version?: string;
   readonly lineEnding?: MainPreviewLineEnding;
   readonly diskChanges?: readonly DiskLineChange[];
+  readonly turnReview?: boolean;
 }
 
 export interface MainPreviewGitDiffView extends MainPreviewFileBase {

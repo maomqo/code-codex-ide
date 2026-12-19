@@ -29,6 +29,7 @@ function consumeBootstrap(): Readonly<BootstrapConfig> {
         ...(typeof source.manualWorkspace === "boolean" ? { manualWorkspace: source.manualWorkspace } : {}),
         ...(typeof source.startupSplashActive === "boolean" ? { startupSplashActive: source.startupSplashActive } : {}),
         ...(typeof source.centralizedStorage === "boolean" ? { centralizedStorage: source.centralizedStorage } : {}),
+        ...(source.earlyLocalIde === true && !source.token ? { earlyLocalIde: true } : {}),
         ...(source.welcomePending === true ? { welcomePending: true } : {}),
         ...(typeof source.activationEpoch === 'number' && Number.isSafeInteger(source.activationEpoch)
           ? { activationEpoch: source.activationEpoch } : {}),

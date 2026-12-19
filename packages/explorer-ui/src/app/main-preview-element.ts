@@ -25,6 +25,8 @@ import { highlightSyntaxForPath,MAX_SYNTAX_SOURCE_UNITS,type SyntaxHighlight } f
 export type { CsvModel,DiagramPoint,DiagramPreviewJob,DiagramSourceKind,DiagramSvgBudget,DocxBlockSplitResult,DocxPaginationClock,DrawioCellGeometry,DrawioEdge,DrawioPageSource,DrawioVertex,FocusSnapshot,MainPreviewActivateDetail,MainPreviewActivateEvent,MainPreviewCloseDetail,MainPreviewCloseEvent,MainPreviewDraftDetail,MainPreviewDraftEvent,MainPreviewEditorState,MainPreviewEmptyView,MainPreviewErrorView,MainPreviewFileBase,MainPreviewFileView,MainPreviewGitDiffView,MainPreviewLineEnding,MainPreviewLoadingView,MainPreviewMediaView,MainPreviewModelResource,MainPreviewModelView,MainPreviewPathDetail,MainPreviewReloadEvent,MainPreviewSaveEvent,MainPreviewState,MainPreviewTextView,MainPreviewUnavailableReason,MainPreviewUnsupportedView,ModelPreviewJob,ModelPreviewSourceInspection,NotebookCellModel,NotebookMimeBundle,NotebookModel,NotebookOutputModel,NotebookParseBudget,NotebookPreviewJob,NotebookRenderBudget,OfficeDocumentKind,OfficeDomBudget,OfficePreviewJob,ParsedXlsxWorksheet,PdfPreviewJob,PlantActivityModel,PlantActivityStatement,PlantActivityTheme,PlantBlockLayout,PlantLayoutEdge,PlantLayoutNode,PlantLayoutNodeKind,SuppressedAttributes,XlsxCellStyle,XlsxPreviewCell,XlsxRange,XlsxSharedStrings,XlsxStyleTable,XlsxWorksheetMeta } from "../file-preview/contracts";
 
 
+const previewScrollers = ':is(.preview-content, .preview-content *):not(.code-source-scroller, .code-editor-highlight)';
+
 /** The shell owns tabs, safe source inspection, editor drafts, and generations.
  * Downloaded first-party viewers operate against this explicit internal context.
  * _ fields are a plugin ABI, not a file-access or permission boundary. */
@@ -40,6 +42,8 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   readonly _shadow: ShadowRoot;
 
   readonly _tabList: HTMLElement;
+  readonly _actionsButton: HTMLButtonElement;
+  readonly _actionsMenu: HTMLElement;
 
   readonly _panelMount: HTMLElement;
 
@@ -50,6 +54,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   readonly _suppressedChildren = new Map<Element, SuppressedAttributes>();
 
   readonly _syntaxCache = new Map<string, { source: string; highlight: SyntaxHighlight }>();
+  readonly #fileZoom = new Map<string, number>();
 
   _codeMinimap: CodeMinimap | null = null;
 
@@ -121,15 +126,30 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     this._clippedLayout = usesClippedMainLayout(bootstrap.codexVersion ?? bootstrap.version);
     this._shadow = this.attachShadow({ mode: "open" });
     this._shadow.innerHTML = `
-      <style>${mainPreviewStyles}${SURFACE_OPACITY_PREVIEW_CSS}${codeMinimapStyles}${paneDividerStyles}${thinScrollbarStyles('.preview-content:not(.code-source-scroller)')}</style>
+      <style>${mainPreviewStyles}${SURFACE_OPACITY_PREVIEW_CSS}${codeMinimapStyles}${paneDividerStyles}${thinScrollbarStyles(previewScrollers)}</style>
       <div class="surface">
-        <div class="tab-strip" role="tablist" aria-label="Conversation and file previews"></div>
+        <div class="preview-topbar">
+          <div class="tab-strip" role="tablist" aria-label="Conversation and file previews"></div>
+          <button class="preview-actions-button" type="button" hidden>${paneIcons.plus}</button>
+          <div class="preview-actions-menu" popover="auto" role="group"></div>
+        </div>
         <div class="panel-mount"></div>
       </div>
       <div class="pane-divider editor-divider" role="separator" aria-orientation="vertical" tabindex="0"></div>
     `;
     this._tabList = this._required<HTMLElement>(".tab-strip");
-    watchScrollActivity(this._shadow, '.preview-content:not(.code-source-scroller)');
+    this._actionsButton = this._required<HTMLButtonElement>('.preview-actions-button');
+    this._actionsMenu = this._required<HTMLElement>('.preview-actions-menu');
+    this._actionsButton.popoverTargetElement = this._actionsMenu;
+    this._actionsMenu.addEventListener('beforetoggle', event => {
+      if ((event as ToggleEvent).newState !== 'open') return;
+      const bounds = this._actionsButton.getBoundingClientRect();
+      const viewport = this.ownerDocument.documentElement;
+      this._actionsMenu.style.top = (bounds.bottom + 5) + 'px';
+      this._actionsMenu.style.right = Math.max(8, viewport.clientWidth - bounds.right) + 'px';
+      this._actionsMenu.style.maxHeight = Math.max(0, viewport.clientHeight - bounds.bottom - 13) + 'px';
+    });
+    watchScrollActivity(this._shadow, previewScrollers);
     const divider = this._required<HTMLElement>('.editor-divider');
     divider.setAttribute('aria-label', parameterLanguage() === 'zh' ? '调整编辑器和会话宽度' : 'Resize editor and conversation');
     this._syncEditorDivider = attachPaneDivider(divider, () => {
@@ -145,6 +165,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       if (available > 0) this.style.setProperty('--code-codex-editor-width', `${width / available * 100}%`);
     });
     this._panelMount = this._required<HTMLElement>(".panel-mount");
+    this._panelMount.addEventListener('wheel', event => this.#zoomFile(event), { capture: true, passive: false });
     this._tabList.addEventListener("click", (event) => this._onTabListClick(event));
     this._tabList.addEventListener("keydown", (event) => this._onTabListKeyDown(event));
     this._shadow.addEventListener("keydown", (event) => this._onShadowKeyDown(event as KeyboardEvent));
@@ -200,6 +221,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
 
   setSuspended(suspended: boolean): void {
     this._suspended = suspended;
+    if (suspended && this._actionsMenu.matches(':popover-open')) this._actionsMenu.hidePopover();
     this._codeMinimap?.setSuspended(suspended);
     this.toggleAttribute("data-home-suspended", suspended);
     this._syncSuppression();
@@ -267,6 +289,9 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     const retainedPaths = new Set(nextState.tabs.map((view) => view.path));
     for (const path of this._tabIds.keys()) {
       if (!retainedPaths.has(path)) this._tabIds.delete(path);
+    }
+    for (const path of this.#fileZoom.keys()) {
+      if (!retainedPaths.has(path)) this.#fileZoom.delete(path);
     }
     for (const path of this._syntaxCache.keys()) {
       const view = nextState.tabs.find((candidate) => candidate.path === path);
@@ -380,7 +405,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       tab.type = "button";
       tab.className = "preview-tab";
       tab.id = this._tabId(view.path);
-      tab.title = view.path;
+      tab.title = view.path.startsWith('local-file://') ? view.name : view.path;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(active));
       tab.setAttribute("aria-controls", this._panelId(view.path));
@@ -404,6 +429,10 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   }
 
   _renderPanel(): void {
+    const activeAction = this._shadow.activeElement;
+    const restoreActionFocus = this._actionsButton === activeAction || this._actionsMenu.contains(activeAction);
+    if (this._actionsMenu.matches(':popover-open')) this._actionsMenu.hidePopover();
+    this._actionsMenu.replaceChildren();
     this._codeMinimap?.dispose();
     this._codeMinimap = null;
     this._cancelPdfPreview();
@@ -412,12 +441,14 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     this._cancelDiagramPreview();
     this._cancelModelPreview();
     if (this._state.activePath === null) {
+      this._actionsButton.hidden = true;
       this._panelMount.replaceChildren();
       return;
     }
 
     const view = this._state.tabs.find((candidate) => candidate.path === this._state.activePath);
     if (!view) {
+      this._actionsButton.hidden = true;
       this._panelMount.replaceChildren();
       return;
     }
@@ -428,6 +459,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     panel.tabIndex = 0;
     panel.setAttribute("role", "tabpanel");
     panel.setAttribute("aria-labelledby", this._tabId(view.path));
+    panel.style.setProperty('--cle-file-zoom', String(this.#fileZoom.get(view.path) ?? 1));
     if (view.kind === "loading") panel.setAttribute("aria-busy", "true");
 
     const metaBar = this.ownerDocument.createElement("header");
@@ -437,51 +469,44 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
     const location = this._textSpan(displayPath, "preview-location");
     location.title = displayPath;
     const editor = this._state.editor?.path === view.path ? this._state.editor : undefined;
+    const turnReview = view.kind === 'text' && view.turnReview;
     const markdownEditing = Boolean(
-      editor &&
+      !turnReview && editor &&
       (view.kind === "text" || view.kind === "empty") &&
       this._state.enabledPreviewers?.includes(MARKDOWN_PREVIEWER_ID) === true &&
       isMarkdownPreviewPath(view.path),
     );
-    const markdownPreview = view.kind === "text" &&
+    const markdownPreview = !turnReview && view.kind === "text" &&
       this._state.enabledPreviewers?.includes(MARKDOWN_PREVIEWER_ID) === true &&
       isMarkdownPreviewPath(view.path) &&
       !editor;
-    const csvPreview = (view.kind === "text" || view.kind === "empty") &&
+    const csvPreview = !turnReview && (view.kind === "text" || view.kind === "empty") &&
       this._state.enabledPreviewers?.includes(CSV_PREVIEWER_ID) === true &&
       isCsvPreviewPath(view.path) &&
       !editor;
-    const diagramPreview = (view.kind === "text" || view.kind === "empty") &&
+    const diagramPreview = !turnReview && (view.kind === "text" || view.kind === "empty") &&
       this._state.enabledPreviewers?.includes(DIAGRAM_PREVIEWER_ID) === true &&
       isDiagramPreviewPath(view.path) &&
       !editor;
     const metadata = `${markdownEditing ? "Rendered Markdown edit · " : markdownPreview ? "Markdown preview · " : csvPreview ? "CSV preview · " : diagramPreview ? "Diagram preview · " : ""}${this._metadataFor(view)}`;
     metaBar.append(location, this._textSpan(metadata, "preview-metadata"));
+    const chinese = parameterLanguage() === 'zh';
     if ((view.kind === 'text' || view.kind === 'empty') && view.editable) {
-      const button = this.ownerDocument.createElement('button');
-      const chinese = parameterLanguage() === 'zh';
-      button.type = 'button';
-      button.className = 'preview-edit-toggle';
-      button.textContent = editor ? (chinese ? '退出编辑' : 'Exit editing') : (chinese ? '编辑' : 'Edit');
-      button.disabled = editor?.saving === true;
-      button.addEventListener('click', () => this.dispatchEvent(new Event('cle-main-preview-toggle-edit')));
-      metaBar.append(button);
+      const label = editor ? (chinese ? '退出编辑' : 'Exit editing') : (chinese ? '编辑' : 'Edit');
+      const edit = this._addPreviewAction(label, 'preview-edit-toggle', () => this.dispatchEvent(new Event('cle-main-preview-toggle-edit')));
+      edit.disabled = editor?.saving === true;
     }
     if (editor) {
-      const chinese = parameterLanguage() === 'zh';
       for (const [label, shortcut, copy] of [
         [chinese ? '保存' : 'Save', 'Control+S', false],
         [chinese ? '另存为' : 'Save As', 'Control+Shift+S', true],
       ] as const) {
-        const button = this.ownerDocument.createElement('button');
-        button.type = 'button';
-        button.className = 'preview-save-button';
-        button.textContent = label;
-        button.title = `${label} (${shortcut.replace('Control', 'Ctrl')})`;
-        button.setAttribute('aria-keyshortcuts', shortcut);
-        button.disabled = editor.saving;
-        button.addEventListener('click', () => this._dispatchPathEvent(MAIN_PREVIEW_SAVE_EVENT, { path: view.path, copy }));
-        metaBar.append(button);
+        const save = this._addPreviewAction(label, 'preview-save-button', () => this._dispatchPathEvent(MAIN_PREVIEW_SAVE_EVENT, { path: view.path, copy }));
+        save.setAttribute('aria-keyshortcuts', shortcut);
+        const hint = this._textSpan(shortcut.replaceAll('+', ' + ').replace('Control', 'Ctrl'), 'preview-action-shortcut');
+        hint.setAttribute('aria-hidden', 'true');
+        save.append(hint);
+        save.disabled = editor.saving;
       }
     }
 
@@ -499,14 +524,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       this._codeMinimap = minimap;
       minimap.setSource(editor?.draft ?? (view.kind === "text" ? view.text : ""), this._highlightedSource(view.path, editor?.draft ?? (view.kind === "text" ? view.text : "")));
       minimap.setSuspended(this._suspended);
-      const toggle = this.ownerDocument.createElement("button");
-      toggle.type = "button";
-      toggle.className = "minimap-toggle";
-      toggle.title = "Toggle code minimap";
-      toggle.setAttribute("aria-label", "Toggle code minimap");
-      toggle.setAttribute("aria-pressed", String(this._minimapEnabled));
-      toggle.innerHTML = paneIcons.minimap;
-      toggle.addEventListener("click", () => {
+      const toggle = this._addPreviewAction(chinese ? '代码小地图' : 'Code minimap', 'minimap-toggle', () => {
         this._minimapEnabled = !this._minimapEnabled;
         runtimeEvent("code-minimap", "preference", this._minimapEnabled ? "enabled" : "disabled");
         toggle.setAttribute("aria-pressed", String(this._minimapEnabled));
@@ -514,14 +532,72 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
         try { this.ownerDocument.defaultView?.localStorage.setItem(CODE_MINIMAP_PREFERENCE, String(this._minimapEnabled)); }
         catch { runtimeEvent("code-minimap", "preference save", "unavailable"); }
       });
-      metaBar.append(toggle);
+      toggle.setAttribute("aria-pressed", String(this._minimapEnabled));
       panel.append(metaBar, surface);
     } else panel.append(metaBar, content);
     this._panelMount.replaceChildren(panel);
+    const actionsLabel = chinese ? '文件操作' : 'File actions';
+    this._actionsButton.setAttribute('aria-label', actionsLabel);
+    this._actionsButton.title = actionsLabel;
+    this._actionsMenu.setAttribute('aria-label', actionsLabel);
+    this._actionsButton.hidden = this._actionsMenu.childElementCount === 0;
+    this._actionsMenu.querySelector('button:not(:disabled)')?.setAttribute('autofocus', '');
+    if (restoreActionFocus && !this._actionsButton.hidden) this._actionsButton.focus({ preventScroll: true });
+  }
+
+  #zoomFile(event: WheelEvent): void {
+    const path = this._state.activePath;
+    if (!event.ctrlKey || !event.deltaY || !path || !(event.target instanceof Element)) return;
+    const panel = event.target.closest<HTMLElement>('.preview-panel');
+    const content = panel?.querySelector<HTMLElement>('.preview-content');
+    if (!panel || !content) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    // The 3D viewer already zooms through its camera and handles wheel input on its canvas.
+    const model = content.querySelector('.model-preview-canvas');
+    if (model) {
+      model.dispatchEvent(new WheelEvent('wheel', { deltaY: event.deltaY, deltaMode: event.deltaMode, cancelable: true }));
+      return;
+    }
+
+    const previous = this.#fileZoom.get(path) ?? 1;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+    const next = Math.min(3, Math.max(.5, previous * Math.exp(-event.deltaY * unit * .0015)));
+    if (next === previous) return;
+
+    const scroller = content.querySelector<HTMLElement>('.code-editor') ??
+      event.target.closest<HTMLElement>('.office-preview[data-kind="docx"], .office-sheet-viewport, .office-slide-viewport, .rpv-viewport, .media-preview, .csv-table-scroll, .diagram-canvas') ??
+      content;
+    const bounds = scroller.getBoundingClientRect();
+    const x = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
+    const y = Math.max(0, Math.min(bounds.height, event.clientY - bounds.top));
+    const left = (scroller.scrollLeft + x) * next / previous - x;
+    const top = (scroller.scrollTop + y) * next / previous - y;
+    this.#fileZoom.set(path, next);
+    panel.style.setProperty('--cle-file-zoom', String(next));
+    scroller.scrollTo(left, top);
+  }
+
+  _addPreviewAction(label: string, className: string, run: () => void): HTMLButtonElement {
+    const button = this.ownerDocument.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      if (this._actionsMenu.matches(':popover-open')) {
+        this._actionsMenu.hidePopover();
+        this._actionsButton.focus({ preventScroll: true });
+      }
+      run();
+    });
+    this._actionsMenu.append(button);
+    return button;
   }
 
   _renderViewContent(content: HTMLElement, view: MainPreviewFileView, editor?: MainPreviewEditorState): void {
-    const optionalKind = (view.kind === 'text' || view.kind === 'empty')
+    const turnReview = view.kind === 'text' && view.turnReview;
+    const optionalKind = turnReview ? undefined : (view.kind === 'text' || view.kind === 'empty')
       ? isMarkdownPreviewPath(view.path) ? 'markdown' : !editor && isCsvPreviewPath(view.path) ? 'csv' : !editor && isDiagramPreviewPath(view.path) ? 'diagram' : undefined
       : previewPackageId(view.kind) ? view.kind : undefined;
     const optionalId = optionalKind && previewPackageId(optionalKind);
@@ -543,7 +619,7 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
       }
     }
     if (editor && (view.kind === "text" || view.kind === "empty")) {
-      if (this._state.enabledPreviewers?.includes(MARKDOWN_PREVIEWER_ID) && isMarkdownPreviewPath(view.path)) {
+      if (!turnReview && this._state.enabledPreviewers?.includes(MARKDOWN_PREVIEWER_ID) && isMarkdownPreviewPath(view.path)) {
         content.append(this._markdownEditor(view, editor));
         this._appendEditorError(content, view, editor);
         return;
@@ -609,15 +685,15 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
           content.append(this._statePanel("Empty file", "This file is empty.", "empty", view));
           return;
         }
-        if (this._state.enabledPreviewers?.includes(MARKDOWN_PREVIEWER_ID) && isMarkdownPreviewPath(view.path)) {
+        if (!turnReview && this._state.enabledPreviewers?.includes(MARKDOWN_PREVIEWER_ID) && isMarkdownPreviewPath(view.path)) {
           content.append(this._markdownReader(view));
           return;
         }
-        if (this._state.enabledPreviewers?.includes(CSV_PREVIEWER_ID) && isCsvPreviewPath(view.path)) {
+        if (!turnReview && this._state.enabledPreviewers?.includes(CSV_PREVIEWER_ID) && isCsvPreviewPath(view.path)) {
           content.append(this._csvReader(view));
           return;
         }
-        if (this._state.enabledPreviewers?.includes(DIAGRAM_PREVIEWER_ID) && isDiagramPreviewPath(view.path)) {
+        if (!turnReview && this._state.enabledPreviewers?.includes(DIAGRAM_PREVIEWER_ID) && isDiagramPreviewPath(view.path)) {
           content.append(this._diagramReader(view));
           return;
         }
@@ -995,13 +1071,27 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   ): Promise<void> {
     const method = previewMethod("office-preview", "_paginateDocxOverflowPages");
     if (!method) throw new Error("Download this file preview plugin in Preview Market first.");
-    return method.call(this, root, className, signal, domBudget);
+    root.setAttribute('data-cle-paginating', '');
+    try {
+      await method.call(this, root, className, signal, domBudget);
+    } finally {
+      root.removeAttribute('data-cle-paginating');
+    }
   }
 
   _docxPageOverflows(page: HTMLElement): boolean {
     const method = previewMethod("office-preview", "_docxPageOverflows");
     if (!method) throw new Error("Download this file preview plugin in Preview Market first.");
-    return method.call(this, page);
+    // The Office viewer compares CSS dimensions with visual bounds during layout.
+    const root = page.closest('.office-word-document');
+    if (!root?.closest('.office-preview[aria-busy="false"]') || root.hasAttribute('data-cle-paginating') ||
+      (this.#fileZoom.get(this._state.activePath ?? '') ?? 1) === 1) return method.call(this, page);
+    root.setAttribute('data-cle-paginating', '');
+    try {
+      return method.call(this, page);
+    } finally {
+      root.removeAttribute('data-cle-paginating');
+    }
   }
 
   _stripDocxCloneIds(root: HTMLElement): void {
@@ -1661,6 +1751,13 @@ export class CodeCodexMainPreviewElement extends HTMLElement {
   }
 
   _onShadowKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && this._actionsMenu.matches(':popover-open')) {
+      event.preventDefault();
+      event.stopPropagation();
+      this._actionsMenu.hidePopover();
+      this._actionsButton.focus({ preventScroll: true });
+      return;
+    }
     if (
       this._state.editor &&
       event.key.toLocaleLowerCase() === "s" &&

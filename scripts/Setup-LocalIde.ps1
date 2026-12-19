@@ -9,6 +9,7 @@ $Backups = Join-Path $Root 'shortcuts'
 $Shell = New-Object -ComObject WScript.Shell
 $Desktop = [Environment]::GetFolderPath('DesktopDirectory')
 $Programs = [Environment]::GetFolderPath('Programs')
+$Startup = [Environment]::GetFolderPath('Startup')
 $Records = [Collections.Generic.List[object]]::new()
 
 if (Test-Path -LiteralPath $Journal -PathType Leaf) {
@@ -34,6 +35,15 @@ function Test-ManagedShortcut($Shortcut) {
         [IO.Path]::GetFileName($Shortcut.TargetPath) -eq 'Code-Codex-IDE.exe')
 }
 
+function Stop-AutoAttach([string]$Keep = '') {
+    $session = (Get-Process -Id $PID).SessionId
+    Get-CimInstance Win32_Process -Filter "Name='node.exe' AND SessionId=$session" |
+        Where-Object { $_.ExecutablePath -and
+            $_.ExecutablePath.StartsWith($Versions + '\', [StringComparison]::OrdinalIgnoreCase) -and
+            $_.ExecutablePath -ne $Keep -and $_.CommandLine -match '[\\/]start-local-ide\.mjs"?\s+"?watch"?$' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+}
+
 if ($Uninstall) {
     foreach ($entry in $Records.ToArray()) {
         if (Test-Path -LiteralPath $entry.Path -PathType Leaf) {
@@ -49,6 +59,7 @@ if ($Uninstall) {
         $null = $Records.Remove($entry)
         Save-Shortcuts
     }
+    Stop-AutoAttach
     if (Test-Path -LiteralPath $Versions -PathType Container) {
         $resolved = (Resolve-Path -LiteralPath $Versions).ProviderPath
         $expected = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Code-Codex-IDE\versions'))
@@ -98,7 +109,7 @@ foreach ($file in Get-ChildItem -LiteralPath $Payload -File) {
     }
 }
 
-function Set-LaunchShortcut([string]$Path, [string]$PlusExe) {
+function Set-LaunchShortcut([string]$Path, [string]$PlusExe, [string]$Mode = 'codex') {
     $entry = $Records | Where-Object Path -eq $Path | Select-Object -First 1
     $shortcut = $Shell.CreateShortcut($Path)
     $present = Test-Path -LiteralPath $Path -PathType Leaf
@@ -124,7 +135,7 @@ function Set-LaunchShortcut([string]$Path, [string]$PlusExe) {
         $shortcut.Arguments = 'plus "' + $entry.PlusExe + '"'
         if (!$shortcut.IconLocation -or $shortcut.IconLocation -eq ',0') { $shortcut.IconLocation = $entry.PlusExe + ',0' }
     } else {
-        $shortcut.Arguments = 'codex'
+        $shortcut.Arguments = $Mode
         $shortcut.Description = 'Launch Codex with Code-Codex IDE'
         $shortcut.IconLocation = $EntryPoint + ',0'
     }
@@ -158,5 +169,13 @@ foreach ($name in @('Setup-LocalIde.ps1','Uninstall-CodeCodex-IDE.cmd')) {
     if (![string]::Equals($PSScriptRoot, $Root, [StringComparison]::OrdinalIgnoreCase)) {
         Copy-Item -LiteralPath $source -Destination $Root -Force
     }
+}
+New-Item -ItemType Directory -Path $Startup -Force | Out-Null
+$autoAttach = Join-Path $Startup 'Code-Codex IDE Auto Attach.lnk'
+Set-LaunchShortcut $autoAttach '' 'watch'
+$watchShortcut = $Shell.CreateShortcut($autoAttach)
+if ($watchShortcut.TargetPath -eq $EntryPoint -and $watchShortcut.Arguments -eq 'watch') {
+    Stop-AutoAttach (Join-Path $InstallPath 'node.exe')
+    Start-Process -FilePath $EntryPoint -ArgumentList 'watch' -WorkingDirectory $InstallPath -WindowStyle Hidden
 }
 Write-Host "Installed Code-Codex IDE $($Manifest.version) to $Root"

@@ -6,6 +6,13 @@ export function conversationFileLink(target: Element, root: HTMLElement, workspa
   const location = path.match(/(?::(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?|#L(\d+)(?:-L?\d+)?)$/i);
   const line = Number(location?.[1] ?? location?.[2]);
   if (location) path = path.slice(0, location.index);
+  const normalized = localConversationPath(path, workspace);
+  if (!normalized) return;
+  return { path: normalized, ...(Number.isSafeInteger(line) && line > 0 ? { line } : {}) };
+}
+
+export function localConversationPath(path: string, workspace?: string): string | undefined {
+  if (!path || path.length > 32000) return;
   if (/^file:\/\/\/[a-z]:\//i.test(path)) {
     try { path = decodeURIComponent(new URL(path).pathname).slice(1); }
     catch { return; }
@@ -24,6 +31,5 @@ export function conversationFileLink(target: Element, root: HTMLElement, workspa
     else if (segment && segment !== '.') parts.push(segment);
   }
   if (!parts.length) return;
-  return { path: path.slice(0, 2).toUpperCase() + '\\' + parts.join('\\'),
-    ...(Number.isSafeInteger(line) && line > 0 ? { line } : {}) };
+  return path.slice(0, 2).toUpperCase() + '\\' + parts.join('\\');
 }

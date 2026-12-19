@@ -13,7 +13,7 @@ export const paneIcons = {
   collapse: symbol('<path d="m9.7 4.1-3.9 3.9 3.9 3.9"/>'),
   expand: symbol('<path d="m6.3 4.1 3.9 3.9-3.9 3.9"/>'),
   close: symbol('<path d="m4.3 4.3 7.4 7.4m0-7.4-7.4 7.4"/>'),
-  minimap: symbol('<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M10 3v10m-5.6-7.4h3m-3 2.5h3m-3 2.5h2"/>'),
+  plus: symbol('<path d="M3.5 8h9M8 3.5v9"/>'),
 };
 
 export function paneFileIcon(file: string | FileIconDescriptor): string {

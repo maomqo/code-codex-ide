@@ -13,8 +13,22 @@ const ui=resolve(root,'packages/explorer-ui'),version=JSON.parse(readFileSync(re
 const allPackages=JSON.parse(readFileSync(resolve(ui,'dist/plugins/catalog.json'),'utf8'));
 assertCatalogMatchesDeclarations(allPackages,root);
 const catalog=allPackages.filter(p=>p.category==='file-preview');
+const lockedAssets = process.argv.includes('--locked-assets');
 assert.equal(catalog.length,10,'All ten previews must exist in the production catalog');
-for(const p of catalog){for(const a of [p,...(p.resources??[])]){const bytes=readFileSync(resolve(ui,'dist/plugins/file-preview',p.id,a.relativePath||a.asset));assert.equal(bytes.length,a.size);assert.equal(createHash('sha256').update(bytes).digest('hex'),a.sha256);}const meta=JSON.parse(readFileSync(resolve(ui,'dist/plugins/file-preview',p.id,`${p.id}.metafile.json`),'utf8'));const keys=Object.keys(meta.inputs).map(k=>k.replaceAll('\\','/'));if(p.id!=='pdf-preview')assert(!keys.some(k=>k.includes('pdfjs-dist')));if(p.id!=='office-preview')assert(!keys.some(k=>['docx-preview','@aiden0z','@extend-ai','react-dom','jszip'].some(n=>k.includes(n))));if(p.id!=='model-preview')assert(!keys.some(k=>k.includes('node_modules/three')));}
+for (const p of catalog) {
+ for (const a of [p, ...(p.resources ?? [])]) {
+  const bytes = readFileSync(resolve(ui, 'dist/plugins/file-preview', p.id, a.relativePath || a.asset));
+  assert.equal(bytes.length, a.size);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), a.sha256);
+ }
+ // Published viewer packages include verified runtime assets. Metafiles come from source builds.
+ if (lockedAssets) continue;
+ const meta = JSON.parse(readFileSync(resolve(ui, 'dist/plugins/file-preview', p.id, `${p.id}.metafile.json`), 'utf8'));
+ const keys = Object.keys(meta.inputs).map(k => k.replaceAll('\\', '/'));
+ if (p.id !== 'pdf-preview') assert(!keys.some(k => k.includes('pdfjs-dist')));
+ if (p.id !== 'office-preview') assert(!keys.some(k => ['docx-preview', '@aiden0z', '@extend-ai', 'react-dom', 'jszip'].some(n => k.includes(n))));
+ if (p.id !== 'model-preview') assert(!keys.some(k => k.includes('node_modules/three')));
+}
 const bundle=await build({absWorkingDir:ui,bundle:true,minify:true,metafile:true,write:false,target:['chrome120'],define:{__CODE_CODEX_VERSION__:JSON.stringify(version),__CODE_CODEX_PLUGIN_CATALOG__:JSON.stringify(allPackages)},stdin:{contents:`import {registerMainPreviewElement,MAIN_PREVIEW_TAG} from './main-preview';import {connectPluginPackages,isPluginPackageLoaded} from './plugin-runtime';registerMainPreviewElement();window.fixtureTag=MAIN_PREVIEW_TAG;window.connectPreviewPackages=connectPluginPackages;window.isFixturePackageVerified=isPluginPackageLoaded;`,resolveDir:resolve(ui,'src'),sourcefile:'preview-package.fixture.ts',loader:'ts'}});
 const coreSource=bundle.outputFiles[0].text;writeFileSync(resolve(out,'core.js'),coreSource);writeFileSync(resolve(out,'core.metafile.json'),JSON.stringify(bundle.metafile,null,2));
 const heavy=['pdfjs-dist','@aiden0z','@extend-ai','docx-preview','jszip','markdown-it','turndown','node_modules/three','react-dom'];
@@ -49,6 +63,56 @@ try{
   assert(result.width>0&&result.height>0,kind+' bounds');assert.equal(result.errorPanels,0,kind+' errors');assert.deepEqual(result.errors,[]);report.viewers.push(result);
  }
  assert.equal(await ev(`window[Symbol.for('code-codex:plugin-modules:v1')].size`),10);report.checks.push('All ten real viewer modules load only as selected and render minimal valid content');
+
+ await ev(`viewer.style.width='480px'; viewer.style.height='400px';
+   viewer.setState({activePath:'fixture.docx', tabs:views, enabledPreviewers:ids});
+   window.documentScroller = () => viewer.shadowRoot.querySelector('.office-preview[data-kind="docx"]');
+   window.documentPage = () => documentScroller()?.querySelector('section');`);
+ await wait(`documentPage() && documentScroller().getAttribute('aria-busy') === 'false'`, 'DOCX ready for scrolling');
+ const docxBounds = await ev(`(() => {
+   const scroller = documentScroller();
+   const rect = scroller.getBoundingClientRect();
+   const bar = getComputedStyle(scroller, '::-webkit-scrollbar');
+   return {
+     left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+     width: bar.width, height: bar.height,
+     arrows: getComputedStyle(scroller, '::-webkit-scrollbar-button').display,
+     overflows: scroller.scrollHeight > scroller.clientHeight && scroller.scrollWidth > scroller.clientWidth,
+   };
+ })()`);
+ assert.equal(docxBounds.width, '7px');
+ assert.equal(docxBounds.height, '7px');
+ assert.equal(docxBounds.arrows, 'none');
+ assert.equal(docxBounds.overflows, true);
+ const docxPoint = { x: docxBounds.left + 100, y: docxBounds.top + 100 };
+ await browser.command('Input.dispatchMouseEvent', {type:'mouseMoved', x:docxBounds.right - 9, y:docxBounds.bottom - 9});
+ await wait(`documentScroller().hasAttribute('data-code-codex-scroll-hover-y') &&
+   documentScroller().hasAttribute('data-code-codex-scroll-hover-x')`, 'DOCX reveals both hovered tracks');
+ await browser.command('Input.dispatchMouseEvent', {type:'mouseMoved', ...docxPoint});
+ await wait(`!documentScroller().hasAttribute('data-code-codex-scroll-hover-y') &&
+   !documentScroller().hasAttribute('data-code-codex-scroll-hover-x')`, 'DOCX clears hover off the tracks');
+ await ev(`documentScroller().scrollTo(40, 80)`);
+ await wait(`documentScroller().hasAttribute('data-code-codex-scrolling') &&
+   documentScroller().hasAttribute('data-code-codex-scrolling-x')`, 'DOCX reveals both tracks during scroll');
+ await wait(`!documentScroller().hasAttribute('data-code-codex-scrolling') &&
+   !documentScroller().hasAttribute('data-code-codex-scrolling-x')`, 'DOCX hides both tracks while idle');
+ const wordPageWidth = await ev(`documentPage().getBoundingClientRect().width`);
+ const wheel = (point, deltaY) => browser.command('Input.dispatchMouseEvent', {
+   type:'mouseWheel', ...point, modifiers:2, deltaX:0, deltaY,
+ });
+ await wheel(docxPoint, -120);
+ await wait(`documentPage().getBoundingClientRect().width > ${wordPageWidth} * 1.1`, 'Ctrl+wheel enlarges the Word page');
+ assert.equal(await ev(`documentScroller().getBoundingClientRect().width`), docxBounds.right - docxBounds.left);
+ assert.equal(await ev('visualViewport.scale'), 1);
+ await wheel(docxPoint, 120);
+ await wait(`Math.abs(documentPage().getBoundingClientRect().width - ${wordPageWidth}) < 2`, 'Ctrl+wheel reduces the Word page');
+ await ev(`viewer.setState({activePath:'fixture.pdf',tabs:views,enabledPreviewers:ids})`);
+ await wait(`!!viewer.shadowRoot.querySelector('.pdf-page-canvas')`, 'PDF ready for zoom');
+ const pdfPageWidth = await ev(`viewer.shadowRoot.querySelector('.pdf-page-canvas').getBoundingClientRect().width`);
+ await wheel(docxPoint, -120);
+ await wait(`viewer.shadowRoot.querySelector('.pdf-page-canvas').getBoundingClientRect().width > ${pdfPageWidth} * 1.1`, 'Ctrl+wheel enlarges the PDF page');
+ await ev(`viewer.style.width='100%'; viewer.style.height='100%';`);
+ report.checks.push('Office uses both shared scrollbar styles with hover, scroll and idle states. Ctrl+wheel scales DOCX and PDF content inside the pane.');
 
  await ev(`window.badViews=[{kind:'pdf',path:'bad.pdf',name:'bad.pdf',mimeType:'application/pdf',bytes:new TextEncoder().encode('not a PDF'),sizeBytes:9},{kind:'office',path:'bad.docx',name:'bad.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',bytes:new TextEncoder().encode('not a zip'),sizeBytes:9},{kind:'notebook',path:'bad.ipynb',name:'bad.ipynb',mimeType:'application/x-ipynb+json',bytes:new TextEncoder().encode('{invalid'),sizeBytes:8},{kind:'model',path:'bad.gltf',name:'bad.gltf',mimeType:'model/gltf+json',bytes:new TextEncoder().encode('{invalid'),sizeBytes:8,version:'a'.repeat(64),resources:[]},{kind:'text',path:'bad.drawio',name:'bad.drawio',text:'<!DOCTYPE test [<!ENTITY remote SYSTEM "https://outside.invalid/file">]><mxfile>&remote;</mxfile>',sizeBytes:100,truncated:false}];`);
  for(let i=0;i<5;i++){

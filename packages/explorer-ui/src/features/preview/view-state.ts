@@ -86,6 +86,7 @@ export function cloneView(view: MainPreviewFileView): MainPreviewFileView {
         ...(view.version === undefined ? {} : { version: view.version }),
         ...(view.lineEnding === undefined ? {} : { lineEnding: view.lineEnding }),
         ...(view.diskChanges?.length ? { diskChanges: view.diskChanges } : {}),
+        ...(view.turnReview ? { turnReview: true } : {}),
       };
     case "git-diff":
       return {

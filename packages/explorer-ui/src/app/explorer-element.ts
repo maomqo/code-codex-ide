@@ -47,6 +47,7 @@ import { PreviewWorkspaceController } from "../features/workspace/preview-worksp
 import { pickLocalFile } from '../features/preview/local-file';
 import { LocalDiskTree } from '../features/workspace/local-disk-tree';
 import { conversationFileLink } from '../features/preview/conversation-file-link';
+import { conversationChangeFile } from '../features/preview/conversation-changes';
 import { attachPaneDivider, paneDividerStyles } from '../components/pane-divider';
 import { DEFAULT_FILE_PREVIEWER_IDS } from '../core/configuration/explorer';
 import { attachVerticalScrollbar, thinScrollbarStyles, watchScrollActivity } from '../components/scroll-activity';
@@ -1216,7 +1217,8 @@ export class CodeCodexElement extends HTMLElement {
         this.#workspaceSession.bridge = new ExplorerBridge(bootstrap.token ?? "", bootstrap.binding, bootstrap.receiver);
         this.#unsubscribe = this.#workspaceSession.bridge.subscribe((notification) => this.#onNotification(notification.method, notification.params));
         if (!this.#workspaceSession.bridge.available) {
-            this.#setState("error", "NO_BRIDGE");
+            if (bootstrap.earlyLocalIde) this.#setState("loading");
+            else this.#setState("error", "NO_BRIDGE");
             return;
         }
         this.#versionFeedback.connect();
@@ -1682,20 +1684,21 @@ export class CodeCodexElement extends HTMLElement {
             this.#announce("Code-Codex will reconnect after the current save finishes");
             return;
         }
-        if (this.#previeweditingSettings.drafts.path && this.#previeweditingSettings.isEditDirty() &&
+        const keepLocal = this.#nativeReconnectMarker?.earlyLocalIde === true && Boolean(bootstrap.token);
+        if (!keepLocal && this.#previeweditingSettings.drafts.path && this.#previeweditingSettings.isEditDirty() &&
             !this.#previeweditingSettings.confirmDiscardEditing("Reconnect Code-Codex and discard your unsaved changes?")) {
             this.#queuedNativeReconnect = bootstrap;
             return;
         }
         this.#queuedNativeReconnect = undefined;
         this.#queuedThreadSwitch = undefined;
-        if (this.#previeweditingSettings.drafts.path)
+        if (!keepLocal && this.#previeweditingSettings.drafts.path)
             this.#previeweditingSettings.clearEditing(false);
         this.#flushQueuedMainPreviewReconcile();
         this.#nativeReconnectMarker = bootstrap;
         const compatibility = assessBootstrapCompatibility(bootstrap);
         this.#workspaceSession.generation += 1;
-        this.#previewWorkspace.purgePreviewTabs(false);
+        this.#previewWorkspace.purgePreviewTabs(false, keepLocal);
         this.#refreshRevision += 1;
         this.#clearWorkspaceTimers();
         this.#directoryjobsSettings.loads.clear();
@@ -3115,9 +3118,20 @@ export class CodeCodexElement extends HTMLElement {
     }
 
     #onOpenLocalFileKey = (event: KeyboardEvent): void => {
-        if (event.defaultPrevented || event.isComposing || event.repeat || !event.ctrlKey || event.altKey ||
-            event.shiftKey || event.key.toLowerCase() !== 'o' || !this.#homeViewActive || this.#dismissed ||
+        if (event.defaultPrevented || event.isComposing || event.repeat || event.metaKey || event.shiftKey ||
+            !this.#connected || !this.#homeViewActive || this.#dismissed ||
             !this.#mainPreviewSurface?.isConnected) return;
+        const key = event.key.toLowerCase();
+        const editAddress = (event.ctrlKey && !event.altKey && key === 'l') ||
+            (event.altKey && !event.ctrlKey && key === 'd');
+        if (editAddress) {
+            if (this.#settings.collapsed || !window.__codeCodexLocalDiskV1) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.#diskTree.editAddress();
+            return;
+        }
+        if (!event.ctrlKey || event.altKey || key !== 'o') return;
         event.preventDefault();
         event.stopPropagation();
         void this.#openLocalFile();
@@ -3131,6 +3145,19 @@ export class CodeCodexElement extends HTMLElement {
         const keyboard = event instanceof KeyboardEvent;
         if (keyboard ? !['Enter', ' '].includes(event.key) || event.isComposing :
             event.button !== 0 || (event.detail > 0 && this.ownerDocument.getSelection()?.isCollapsed === false)) return;
+        if (event.type === 'click') {
+            const file = conversationChangeFile(event.target, surface, this.#workspaceSession.context?.rootPath);
+            if (file !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (file) this.#previewWorkspace.openLocalFile({
+                    diskPath: file.path, name: file.path.split('\\').at(-1)!,
+                }, undefined, file.ranges);
+                else this.#showActionNotice(parameterLanguage() === 'zh' ? '此文件的变更暂时无法在中间栏打开' :
+                    'These file changes are currently unavailable in the editor');
+                return;
+            }
+        }
         const link = conversationFileLink(event.target, surface, this.#workspaceSession.context?.rootPath);
         if (!link) return;
         event.preventDefault();

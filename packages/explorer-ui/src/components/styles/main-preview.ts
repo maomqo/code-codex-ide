@@ -117,6 +117,7 @@ export const mainPreviewStyles = String.raw`
   }
 
   :host-context(html[data-code-codex-transparent-background]) :is(
+    .preview-topbar,
     .tab-strip,
     .tab-slot.active,
     .preview-tab[aria-selected="true"],
@@ -174,17 +175,28 @@ export const mainPreviewStyles = String.raw`
     pointer-events: none;
   }
 
+  .preview-topbar {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 46px;
+    background: var(--cle-main-bar);
+    border-bottom: 1px solid var(--cle-main-line);
+    -webkit-app-region: no-drag;
+    pointer-events: auto;
+  }
+
   .tab-strip {
     position: relative;
     display: flex;
+    flex: 1 1 auto;
     align-items: stretch;
     min-width: 0;
-    height: 46px;
+    height: 100%;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     background: var(--cle-main-bar);
-    border-bottom: 1px solid var(--cle-main-line);
     app-region: no-drag;
     -webkit-app-region: no-drag;
     pointer-events: auto;
@@ -197,20 +209,32 @@ export const mainPreviewStyles = String.raw`
     grid-template-rows: var(--cle-preview-header-height) minmax(0, 1fr);
   }
 
-  :host([data-clipped-layout="true"]) .tab-strip {
+  :host([data-clipped-layout="true"]) .preview-topbar {
     height: var(--cle-preview-header-height);
     align-self: start;
     width: calc(100% - 124px);
     background: var(--cle-main-bg);
   }
   :host([data-editor-column]) .surface { grid-template-rows: var(--code-codex-topbar-height, 46px) minmax(0, 1fr); }
-  :host([data-editor-column]) .tab-strip { width: 100%; height: var(--code-codex-topbar-height, 46px); border-bottom: 0; }
+  :host([data-editor-column]) .preview-topbar {
+    width: 100%;
+    height: var(--code-codex-topbar-height, 46px);
+    padding-inline-end: 6px;
+    background: var(--code-codex-pane-surface, var(--cle-main-bar));
+    border: 0;
+  }
+  :host([data-editor-column]) .tab-strip {
+    align-items: center;
+    gap: 4px;
+    padding-inline: 6px;
+    background: transparent;
+  }
 
   :host([data-native-header-separated]) .surface {
     padding-top: var(--cle-native-preview-inset, 0px);
   }
 
-  :host([data-native-header-separated]) .tab-strip {
+  :host([data-native-header-separated]:not([data-editor-column])) .preview-topbar {
     width: 100%;
     height: var(--cle-preview-header-height);
     align-self: start;
@@ -346,6 +370,45 @@ export const mainPreviewStyles = String.raw`
   .tab-slot.active .tab-close { opacity: 1; }
   .tab-close:hover { background: var(--cle-main-hover); color: var(--cle-main-text); }
 
+  :host([data-editor-column]) .tab-slot.file {
+    flex: 1 1 0;
+    width: auto;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--cle-main-hover);
+    container-type: inline-size;
+  }
+  :host([data-editor-column]) .tab-slot.file.active {
+    background: color-mix(in srgb, var(--cle-main-text) 12%, transparent);
+  }
+  :host([data-editor-column]) .tab-slot.file:hover:not(.active) {
+    background: color-mix(in srgb, var(--cle-main-text) 9%, transparent);
+  }
+  :host([data-editor-column]) .tab-slot.file .preview-tab {
+    flex: 1 1 0;
+    height: 100%;
+    gap: 5px;
+    padding-inline: 7px 1px;
+    border-radius: inherit;
+    background: transparent;
+  }
+  :host([data-editor-column]) .preview-tab[aria-selected="true"]::after { content: none; }
+  :host([data-editor-column]) .tab-slot.file .tab-close {
+    width: 20px;
+    height: 22px;
+    margin: 0 3px 0 0;
+    padding: 4px;
+  }
+  @container (max-width: 60px) {
+    :host([data-editor-column]) .tab-slot.file .preview-tab { padding-inline-start: 4px; }
+    :host([data-editor-column]) .tab-slot.file .tab-icon { display: none; }
+    :host([data-editor-column]) .tab-slot.file .tab-close { width: 16px; margin-inline-end: 1px; padding: 3px; }
+  }
+  @container (max-width: 32px) {
+    :host([data-editor-column]) .tab-slot.file .tab-close { display: none; }
+  }
+
   .panel-mount {
     width: 100%;
     height: 100%;
@@ -395,26 +458,78 @@ export const mainPreviewStyles = String.raw`
     white-space: nowrap;
   }
 
-  :is(.preview-save-button, .preview-edit-toggle) {
-    flex: 0 0 auto;
-    padding: 3px 8px;
+  .preview-actions-button {
+    display: grid;
+    flex: 0 0 28px;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    margin-inline-end: 2px;
+    padding: 5px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--cle-main-muted);
+    cursor: pointer;
+  }
+  .preview-actions-button[hidden] { display: none; }
+  .preview-actions-button svg { width: 17px; height: 17px; }
+  .preview-actions-button:hover, .preview-actions-button:has(+ :popover-open) {
+    background: var(--cle-main-hover);
+    color: var(--cle-main-text);
+  }
+  .preview-actions-menu {
+    position: fixed;
+    inset: auto;
+    width: min(200px, calc(100vw - 16px));
+    margin: 0;
+    padding: 4px;
+    overflow: auto;
     border: 1px solid var(--cle-main-line);
+    border-radius: 9px;
+    background: var(--cle-main-raised);
+    color: var(--cle-main-text);
+    box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
+    pointer-events: auto;
+    -webkit-app-region: no-drag;
+  }
+  .preview-actions-menu > button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 0;
     border-radius: 5px;
     background: transparent;
-    color: var(--cle-main-text);
     font: inherit;
     white-space: nowrap;
     cursor: pointer;
   }
-  :is(.preview-save-button, .preview-edit-toggle):hover:not(:disabled) { background: var(--cle-main-hover); }
-  :is(.preview-save-button, .preview-edit-toggle):focus-visible { outline: 2px solid var(--cle-main-focus); }
-  :is(.preview-save-button, .preview-edit-toggle):disabled { opacity: .5; cursor: default; }
+  .preview-actions-menu > button:hover:not(:disabled) { background: var(--cle-main-hover); }
+  :is(.preview-actions-button, .preview-actions-menu > button):focus-visible { outline: 2px solid var(--cle-main-focus); outline-offset: -2px; }
+  .preview-actions-menu > button:disabled { opacity: .5; cursor: default; }
+  .preview-action-shortcut { color: var(--cle-main-muted); font-size: 11px; }
+  .preview-actions-menu > [aria-pressed="true"]::after { content: "✓"; }
 
   .preview-content {
     min-width: 0;
     min-height: 0;
     overflow: auto;
     background: var(--cle-main-bg);
+  }
+
+  .preview-content :is(
+    .markdown-reader > .markdown-body, .markdown-editor-surface, .git-diff-reader,
+    .notebook-shell, .csv-table, .diagram-canvas > svg, .office-sheet-table,
+    .office-preview[data-kind="docx"][aria-busy="false"] .office-word-document:not([data-cle-paginating]),
+    .office-native-slide, .rpv-viewport > *,
+    .pdf-page-canvas, .media-preview > :is(img, video, audio)
+  ) {
+    --cle-scrollbar-scale: var(--cle-file-zoom, 1);
+    zoom: var(--cle-file-zoom, 1);
   }
 
   .preview-content.editor-mode {
@@ -494,6 +609,18 @@ export const mainPreviewStyles = String.raw`
     background: #000000;
   }
 
+  .media-preview:not([data-kind="pdf"]) {
+    overflow: auto;
+    align-items: safe center;
+    justify-content: safe center;
+  }
+
+  .media-preview > :is(img, video, audio) {
+    max-width: calc(100% * var(--cle-file-zoom, 1));
+    max-height: calc(100% * var(--cle-file-zoom, 1));
+  }
+  .media-preview-video { width: min(calc(100% * var(--cle-file-zoom, 1)), 1200px); }
+
   .media-preview[data-kind="pdf"] {
     display: block;
     padding: 0;
@@ -550,7 +677,8 @@ export const mainPreviewStyles = String.raw`
 
   .pdf-page-stage {
     display: grid;
-    place-items: start center;
+    place-items: start safe center;
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     min-height: 100%;
     padding: 24px;
@@ -560,7 +688,7 @@ export const mainPreviewStyles = String.raw`
 
   .pdf-page-canvas {
     display: block;
-    max-width: 100%;
+    max-width: none;
     height: auto;
     background: #ffffff;
     box-shadow: 0 8px 28px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .2);
@@ -841,7 +969,6 @@ export const mainPreviewStyles = String.raw`
     box-sizing: border-box;
     background: var(--cle-main-raised);
     border-bottom: 1px solid var(--cle-main-line);
-    scrollbar-width: thin;
   }
 
   .office-sheet-tabs button {
@@ -982,7 +1109,7 @@ export const mainPreviewStyles = String.raw`
     padding: 20px;
     overflow: auto;
     box-sizing: border-box;
-    place-items: center;
+    place-items: safe center;
     background: color-mix(in srgb, var(--cle-main-raised) 88%, var(--cle-main-text));
   }
 
@@ -1018,8 +1145,9 @@ export const mainPreviewStyles = String.raw`
 
   .office-native-slide {
     display: block;
-    width: 100%;
-    height: 100%;
+    width: calc(100% * var(--cle-file-zoom, 1));
+    height: calc(100% * var(--cle-file-zoom, 1));
+    max-width: none;
     object-fit: contain;
     object-position: center;
     background: #fff;
@@ -1036,7 +1164,7 @@ export const mainPreviewStyles = String.raw`
   .code-line-numbers,
   .code-editor-highlight,
   .code-editor {
-    font: 12.5px/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font: calc(12.5px * var(--cle-file-zoom, 1))/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     letter-spacing: 0;
     tab-size: 4;
     white-space: pre;
@@ -1053,6 +1181,8 @@ export const mainPreviewStyles = String.raw`
     min-width: 100%;
     min-height: 100%;
   }
+
+  :is(.code-reader, .code-editor-stack) { font-size: calc(1em * var(--cle-file-zoom, 1)); }
 
   .code-line-numbers {
     margin: 0;
@@ -1585,7 +1715,7 @@ export const mainPreviewStyles = String.raw`
   .diagram-canvas {
     display: grid;
     flex: 1 1 auto;
-    place-items: start center;
+    place-items: start safe center;
     min-width: 0;
     min-height: 240px;
     overflow: auto;

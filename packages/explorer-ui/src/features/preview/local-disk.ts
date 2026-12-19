@@ -14,6 +14,7 @@ export interface DiskEntry {
 
 interface DiskMethods {
   roots: { args: Record<string, never>; result: string[] };
+  resolve: { args: { path: string; base?: string }; result: DiskEntry };
   list: { args: { path: string; offset: number }; result: { rows: DiskEntry[]; more: boolean } };
   contextMenu: { args: { path: string; background: boolean; extended: boolean; language: 'zh' | 'en' }; result: boolean };
   stat: { args: { path: string }; result: { size: number; stamp: string } };

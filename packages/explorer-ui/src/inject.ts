@@ -126,6 +126,7 @@ ${IDE_SHELL} ${MAIN_SURFACE_SELECTOR} [data-app-shell-workspace-layout] {
   border: 0;
 }
 ${thinScrollbarStyles(NATIVE_SCROLLERS)}
+${IDE_SHELL} [data-code-codex-hide-turn-change-action] { display: none !important; }
 ${IDE_SHELL} ${NATIVE_FIXED_TITLEBAR_SELECTOR}:not([data-app-shell-active-page="false"] *) {
   left: var(${CURRENT_LAYOUT_HEADER_LEFT_PROPERTY}) !important;
   right: 0 !important;

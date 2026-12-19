@@ -141,7 +141,8 @@ export interface PreviewTab {
   dirty: boolean;
   diskStamp?: string;
   diskChangeBase?: string;
-  requestedLine?: number;
+  turnChangeRanges?: readonly import('../features/preview/conversation-changes').TurnChangeRange[];
+  requestedLine?: number | undefined;
   view: MainPreviewFileView;
 }
 

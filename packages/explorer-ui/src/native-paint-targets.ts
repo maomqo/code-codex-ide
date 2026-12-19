@@ -2,6 +2,7 @@ import { MAIN_SURFACE_SELECTOR, SPLIT_MAIN_FRAME_SELECTOR, SPLIT_MAIN_VIEW_SELEC
 import { NATIVE_SETTINGS_BACKING, NATIVE_SETTINGS_MAIN, NATIVE_SETTINGS_PAGE, NATIVE_SETTINGS_PANEL } from './native-background-surfaces';
 import { NATIVE_TURN_CHANGE_HEADER } from './native-workspace-background';
 import { NATIVE_TURN_CHANGE_CARD } from './native-paint-markers';
+import { isTurnChangeAction, TURN_CHANGE_ACTION_HIDDEN } from './features/preview/conversation-changes';
 
 /** Qualify native paint targets at the existing mount boundary. Giving the
  * rules their own attributes keeps popup/focus mutations out of descendant
@@ -20,10 +21,15 @@ export class NativePaintTargets {
     this.#mark(NATIVE_SETTINGS_BACKING, settings);
 
     const cards = new Set<Element>();
+    const changeActions = new Set<Element>();
     for (const header of this.document.querySelectorAll(`${MAIN_SURFACE_SELECTOR} ${NATIVE_TURN_CHANGE_HEADER}`)) {
       if (header.parentElement?.matches('div')) cards.add(header.parentElement);
+      for (const button of header.querySelectorAll('button')) {
+        if (isTurnChangeAction(button)) changeActions.add(button);
+      }
     }
     this.#mark(NATIVE_TURN_CHANGE_CARD, cards);
+    this.#mark(TURN_CHANGE_ACTION_HIDDEN, changeActions);
 
     const frames = new Set(this.document.querySelectorAll(
       `${MAIN_SURFACE_SELECTOR} ${SPLIT_MAIN_VIEW_SELECTOR} > ${SPLIT_MAIN_FRAME_SELECTOR}`,

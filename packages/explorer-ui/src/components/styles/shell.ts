@@ -21,15 +21,7 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
     inset: 0 auto 0 0;
     z-index: 4;
     width: 2px;
-    background: var(--cle-signal);
     opacity: 0;
-    transform-origin: top;
-    transition: opacity 120ms ease;
-  }
-
-  :host([data-busy="true"]) .activity-bus {
-    opacity: .8;
-    animation: cle-bus 900ms ease-in-out infinite alternate;
   }
   :host([data-state="error"]) .activity-bus,
   :host([data-state="incompatible"]) .activity-bus {
@@ -66,6 +58,34 @@ export const style1 = String.raw`  *, *::before, *::after { box-sizing: border-b
     background: color-mix(in srgb, var(--cle-ink) 4%, transparent);
     border-radius: 7px;
   }
+  .disk-address:has(.disk-address-input) {
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cle-focus) 55%, transparent);
+  }
+  .disk-address:has(.disk-address-input[aria-invalid="true"]) { box-shadow: inset 0 0 0 1px var(--cle-deleted); }
+  .disk-address-input {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    height: 24px;
+    padding: 0 4px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--cle-ink);
+    background: transparent;
+    border: 0;
+    outline: 0;
+  }
+  .disk-address-edit {
+    flex: 1 0 18px;
+    align-self: stretch;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    cursor: text;
+  }
+  .disk-address-edit:focus-visible { outline: 2px solid var(--cle-focus); outline-offset: -2px; }
   .disk-address-crumb {
     display: flex;
     flex: 0 0 auto;

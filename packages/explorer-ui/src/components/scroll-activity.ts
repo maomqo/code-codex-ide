@@ -1,24 +1,35 @@
 export const SCROLLBAR_HIT_SIZE = 7;
+export const SCROLLBAR_HIDE_DELAY = 1100;
 const SCROLLBAR_HOVER_SIZE = 12;
 
 export const thinScrollbarStyles = (selector: string): string => `
   ${selector} { scrollbar-width: auto; scrollbar-color: auto; }
-  ${selector}::-webkit-scrollbar { width: ${SCROLLBAR_HIT_SIZE}px; height: ${SCROLLBAR_HIT_SIZE}px; }
-  ${selector}::-webkit-scrollbar-button { display: none; }
-  ${selector}::-webkit-scrollbar-track { background: transparent; }
-  ${selector}::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: 999px;
-    background-color: transparent;
-    background-clip: padding-box;
+  ${selector}::-webkit-scrollbar {
+    width: calc(${SCROLLBAR_HIT_SIZE}px / var(--cle-scrollbar-scale, 1));
+    height: calc(${SCROLLBAR_HIT_SIZE}px / var(--cle-scrollbar-scale, 1));
   }
-  ${selector}::-webkit-scrollbar-thumb:horizontal { border-inline-width: 8px; min-width: 26px; }
+  ${selector}::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  ${selector}::-webkit-scrollbar-track,
+  ${selector}::-webkit-scrollbar-corner { background: transparent; }
+  ${selector}::-webkit-scrollbar-thumb {
+    border: calc(2px / var(--cle-scrollbar-scale, 1)) solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+    background-color: transparent;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+  ${selector}::-webkit-scrollbar-thumb:vertical { background-size: 100% min(calc(62px / var(--cle-scrollbar-scale, 1)), 65%); min-height: 26px; }
+  ${selector}::-webkit-scrollbar-thumb:horizontal { background-size: min(calc(62px / var(--cle-scrollbar-scale, 1)), 65%) 100%; min-width: 26px; }
   ${selector}:not([data-code-codex-overlay-scrollbar])[data-code-codex-scrolling]::-webkit-scrollbar-thumb:vertical,
   ${selector}:not([data-code-codex-overlay-scrollbar])[data-code-codex-scroll-hover-y]::-webkit-scrollbar-thumb:vertical,
+  ${selector}[data-code-codex-scrolling-x]::-webkit-scrollbar-thumb:horizontal,
   ${selector}[data-code-codex-scroll-hover-x]::-webkit-scrollbar-thumb:horizontal,
+  ${selector}::-webkit-scrollbar-thumb:horizontal:hover,
+  ${selector}::-webkit-scrollbar-thumb:horizontal:active,
   ${selector}:not([data-code-codex-overlay-scrollbar])::-webkit-scrollbar-thumb:hover,
   ${selector}:not([data-code-codex-overlay-scrollbar])::-webkit-scrollbar-thumb:active {
-    background-color: var(--code-codex-scroll-thumb, #9d9d9d);
+    background-image: linear-gradient(var(--code-codex-scroll-thumb, #9d9d9d), var(--code-codex-scroll-thumb, #9d9d9d));
   }
 `;
 
@@ -49,7 +60,7 @@ export function attachVerticalScrollbar(scroller: HTMLElement, pane: 'explorer' 
   const syncOpacity = () => { thumb.style.opacity = hovered || drag || timer ? '1' : '0'; };
   const reveal = () => {
     win.clearTimeout(timer);
-    timer = win.setTimeout(() => { timer = 0; syncOpacity(); }, 1100);
+    timer = win.setTimeout(() => { timer = 0; syncOpacity(); }, SCROLLBAR_HIDE_DELAY);
     syncOpacity();
   };
   const render = () => {
@@ -77,6 +88,13 @@ export function attachVerticalScrollbar(scroller: HTMLElement, pane: 'explorer' 
   rail.addEventListener('pointerleave', () => { hovered = false; syncOpacity(); }, options);
   rail.addEventListener('wheel', event => {
     event.preventDefault();
+    if (pane === 'editor' && event.ctrlKey) {
+      scroller.dispatchEvent(new WheelEvent('wheel', {
+        ctrlKey: true, deltaY: event.deltaY, deltaMode: event.deltaMode,
+        clientX: event.clientX, clientY: event.clientY, bubbles: true, cancelable: true,
+      }));
+      return;
+    }
     const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
     scroller.scrollTop += event.deltaY * factor;
   }, { ...options, passive: false });
@@ -115,43 +133,63 @@ export function attachVerticalScrollbar(scroller: HTMLElement, pane: 'explorer' 
 }
 
 export function watchScrollActivity(root: Document | ShadowRoot, selector: string): void {
-  const timers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
-  const scrollTops = new WeakMap<HTMLElement, number>();
-  let hovered: HTMLElement | undefined;
-  const show = (element: HTMLElement): void => {
-    element.setAttribute('data-code-codex-scrolling', '');
+  const timersX = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+  const timersY = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+  const positions = new WeakMap<HTMLElement, { left: number; top: number }>();
+  let hoverX: HTMLElement | undefined;
+  let hoverY: HTMLElement | undefined;
+  const show = (element: HTMLElement, attribute: string, timers: typeof timersX): void => {
+    element.setAttribute(attribute, '');
     clearTimeout(timers.get(element));
     timers.set(element, setTimeout(() => {
-      element.removeAttribute('data-code-codex-scrolling');
+      element.removeAttribute(attribute);
       timers.delete(element);
-    }, 1100));
+    }, SCROLLBAR_HIDE_DELAY));
   };
   root.addEventListener('scroll', event => {
-    if (!(event.target instanceof HTMLElement) || !event.target.matches(selector)) return;
     const element = event.target;
-    const previous = scrollTops.get(element);
-    scrollTops.set(element, element.scrollTop);
-    if (element.scrollHeight > element.clientHeight && element.scrollTop !== previous) show(element);
+    if (!(element instanceof HTMLElement) || !element.matches(selector)) return;
+    const { scrollLeft: left, scrollTop: top } = element;
+    const previous = positions.get(element);
+    positions.set(element, { left, top });
+    if (element.scrollHeight > element.clientHeight && top !== (previous?.top ?? 0)) {
+      show(element, 'data-code-codex-scrolling', timersY);
+    }
+    if (element.scrollWidth > element.clientWidth && left !== (previous?.left ?? 0)) {
+      show(element, 'data-code-codex-scrolling-x', timersX);
+    }
   }, { capture: true, passive: true });
-  const clearHover = (): void => {
-    hovered?.removeAttribute('data-code-codex-scroll-hover-x');
-    hovered?.removeAttribute('data-code-codex-scroll-hover-y');
-    hovered = undefined;
+  const setHover = (x?: HTMLElement, y?: HTMLElement): void => {
+    if (x !== hoverX) {
+      hoverX?.removeAttribute('data-code-codex-scroll-hover-x');
+      x?.setAttribute('data-code-codex-scroll-hover-x', '');
+      hoverX = x;
+    }
+    if (y !== hoverY) {
+      hoverY?.removeAttribute('data-code-codex-scroll-hover-y');
+      y?.setAttribute('data-code-codex-scroll-hover-y', '');
+      hoverY = y;
+    }
   };
   root.addEventListener('pointermove', event => {
-    if (!(event instanceof PointerEvent) || !(event.target instanceof HTMLElement)) return;
-    const element = event.target.closest<HTMLElement>(selector);
-    if (element !== hovered) clearHover();
-    if (!element) return;
-    hovered = element;
-    const box = element.getBoundingClientRect();
-    element.toggleAttribute('data-code-codex-scroll-hover-y',
-      element.scrollHeight > element.clientHeight && event.clientX >= box.right - SCROLLBAR_HOVER_SIZE);
-    element.toggleAttribute('data-code-codex-scroll-hover-x',
-      element.scrollWidth > element.clientWidth && event.clientY >= box.bottom - SCROLLBAR_HOVER_SIZE);
+    if (!(event instanceof PointerEvent) || !(event.target instanceof Element)) return;
+    let x: HTMLElement | undefined, y: HTMLElement | undefined;
+    for (let el = event.target.closest(selector); el && !(x && y); el = el.parentElement?.closest(selector) ?? null) {
+      if (!(el instanceof HTMLElement)) continue;
+      const box = el.getBoundingClientRect();
+      const nearRight = !y && event.clientX >= box.right - SCROLLBAR_HOVER_SIZE && event.clientX <= box.right;
+      const nearBottom = !x && event.clientY >= box.bottom - SCROLLBAR_HOVER_SIZE && event.clientY <= box.bottom;
+      if (!nearRight && !nearBottom) continue;
+      const style = getComputedStyle(el);
+      if (nearRight && /^(auto|scroll|overlay)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight) y = el;
+      if (nearBottom && /^(auto|scroll|overlay)$/.test(style.overflowX) && el.scrollWidth > el.clientWidth) x = el;
+    }
+    setHover(x, y);
   }, { passive: true });
   root.addEventListener('pointerout', event => {
-    if (!(event instanceof PointerEvent) || !hovered) return;
-    if (!(event.relatedTarget instanceof Node) || !hovered.contains(event.relatedTarget)) clearHover();
+    if (!(event instanceof PointerEvent)) return;
+    const next = event.relatedTarget;
+    setHover(next instanceof Node && hoverX?.contains(next) ? hoverX : undefined,
+      next instanceof Node && hoverY?.contains(next) ? hoverY : undefined);
   }, { passive: true });
 }
